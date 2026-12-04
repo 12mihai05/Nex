@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -53,22 +55,55 @@ class LibraryScreen extends ConsumerStatefulWidget {
 }
 
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+  static const pageSize = 20;
   final search = TextEditingController();
+  final scroll = ScrollController();
+  final items = <ContentItem>[];
+  final pending = <ContentItem>[];
+  Timer? debounce;
+  String? cursor;
+  bool loading = false, hasMore = true, failed = false;
+  int generation = 0, unavailable = 0;
+  int? total;
+
+  @override
+  void initState() {
+    super.initState();
+    ref.listenManual(appControllerProvider.select(scope), (_, _) {
+      reset();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) reset();
+    });
+  }
+
+  Object scope(AppState state) => (
+    state.authenticated,
+    state.demoMode,
+    state.country,
+    state.providers,
+    widget.watched ? state.watched : state.watchlist,
+  );
+
+  @override
+  void didUpdateWidget(covariant LibraryScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.watched != oldWidget.watched) reset();
+  }
+
   @override
   void dispose() {
     generation++;
+    debounce?.cancel();
+    scroll.dispose();
     search.dispose();
     super.dispose();
   }
 
   String type = 'any', query = '';
-  String? genre, country;
+  String? genre;
   int? minimum, maximum;
   Set<int>? providers;
-  final details = <String, ContentItem>{};
-  final checked = <String>{}, failed = <String>{};
-  bool loading = false;
-  int generation = 0;
   bool get metadataFilter =>
       genre != null || minimum != null || maximum != null || providers != null;
   bool get hasFilters => type != 'any' || metadataFilter || query.isNotEmpty;
@@ -82,45 +117,92 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         .toList();
   }
 
-  List<ContentItem> get pending => saved
-      .where(
-        (i) =>
-            !checked.contains(i.key) &&
-            (metadataFilter || i.posterUrl == null || i.posterUrl!.isEmpty) &&
-            (type == 'any' || i.mediaType.name == type),
-      )
-      .toList();
-  Future<void> loadDetails() async {
-    if (loading || ref.read(appControllerProvider).demoMode) {
-      return;
+  void reset({VoidCallback? update, bool waitForTyping = false}) {
+    debounce?.cancel();
+    generation++;
+    setState(() {
+      update?.call();
+      items.clear();
+      pending.clear();
+      cursor = null;
+      total = null;
+      unavailable = 0;
+      hasMore = true;
+      failed = false;
+      loading = waitForTyping;
+    });
+    if (scroll.hasClients) scroll.jumpTo(0);
+    if (waitForTyping) {
+      debounce = Timer(const Duration(milliseconds: 250), () {
+        loading = false;
+        loadPage();
+      });
+    } else {
+      loadPage();
     }
-    final batch = pending.take(12).toList();
-    if (batch.isEmpty) return;
+  }
+
+  Future<void> loadPage() async {
+    if (loading || !hasMore || ref.read(appControllerProvider).demoMode) return;
     final ticket = generation;
-    setState(() => loading = true);
-    final api = ref.read(nexApiClientProvider);
-    for (var offset = 0; offset < batch.length; offset += 4) {
-      await Future.wait(
-        batch.skip(offset).take(4).map((item) async {
-          try {
-            final full = await api.title(item.mediaType.name, item.id);
-            if (!mounted || ticket != generation) return;
-            details[item.key] = full;
-            ref
-                .read(appControllerProvider.notifier)
-                .rememberLibraryDetails(full);
-            failed.remove(item.key);
-          } catch (_) {
-            if (!mounted || ticket != generation) return;
-            failed.add(item.key);
-          }
-          if (mounted && ticket == generation) checked.add(item.key);
-        }),
-      );
+    setState(() {
+      loading = true;
+      failed = false;
+    });
+    try {
+      // Fill a page across bounded server scans. Publish it only once it
+      // contains a full page of matches or the server reaches the end.
+      for (
+        var attempts = 0;
+        attempts < 3 && hasMore && pending.length < pageSize;
+        attempts++
+      ) {
+        final response = await ref
+            .read(nexApiClientProvider)
+            .object(
+              Uri(
+                path: '/api/me/library',
+                queryParameters: {
+                  'shelf': widget.watched ? 'seen' : 'watchlist',
+                  'type': type,
+                  if (query.trim().isNotEmpty) 'q': query.trim(),
+                  'genre': ?genre,
+                  if (minimum != null) 'min': '$minimum',
+                  if (maximum != null) 'max': '$maximum',
+                  if (providers != null) 'providers': providers!.join(','),
+                  'cursor': ?cursor,
+                  'limit': '${pageSize - pending.length}',
+                },
+              ).toString(),
+            );
+        if (!mounted || ticket != generation) return;
+        final next = response['nextCursor'] as String?;
+        final more = response['hasMore'] == true;
+        if (more && (next == null || next == cursor)) {
+          throw const FormatException('Library page did not advance');
+        }
+        final page = (response['items'] as List)
+            .map(
+              (row) =>
+                  ContentItem.fromJson((row as Map).cast<String, dynamic>()),
+            )
+            .toList();
+        pending.addAll(page);
+        total ??= response['total'] as int?;
+        unavailable += response['unavailable'] as int? ?? 0;
+        cursor = next;
+        hasMore = more;
+      }
       if (!mounted || ticket != generation) return;
-      setState(() {});
+      if (pending.length >= pageSize || !hasMore) {
+        items.addAll(pending);
+        pending.clear();
+      }
+    } catch (_) {
+      if (mounted && ticket == generation) failed = true;
+    } finally {
+      if (mounted && ticket == generation) setState(() => loading = false);
     }
-    if (mounted && ticket == generation) setState(() => loading = false);
   }
 
   Future<void> editFilters() async {
@@ -148,59 +230,51 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       ),
     );
     if (value == null || !mounted) return;
-    setState(() {
-      genre = value.genre;
-      minimum = value.min;
-      maximum = value.max;
-      providers = value.providers;
-      if (minimum != null || maximum != null) type = 'movie';
-    });
-    await loadDetails();
+    reset(
+      update: () {
+        genre = value.genre;
+        minimum = value.min;
+        maximum = value.max;
+        providers = value.providers;
+        if (minimum != null || maximum != null) type = 'movie';
+      },
+    );
   }
 
-  void clear() => setState(() {
-    query = '';
-    search.clear();
-    type = 'any';
-    genre = null;
-    minimum = null;
-    maximum = null;
-    providers = null;
-  });
+  void clear() => reset(
+    update: () {
+      query = '';
+      search.clear();
+      type = 'any';
+      genre = null;
+      minimum = null;
+      maximum = null;
+      providers = null;
+    },
+  );
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider);
-    if (country != state.country) {
-      country = state.country;
-      generation++;
-      details.clear();
-      checked.clear();
-      failed.clear();
-      loading = false;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) loadDetails();
-      });
-    }
-    final source = saved;
-    final matches = source
-        .where(
-          (i) =>
-              !metadataFilter || state.demoMode || details.containsKey(i.key),
-        )
-        .map((i) => details[i.key] ?? i)
-        .where(
-          (i) => libraryMatches(
-            i,
-            type: type,
-            query: query,
-            genre: genre,
-            minimum: minimum,
-            maximum: maximum,
-            providers: providers,
-          ),
-        )
-        .toList();
-    final remaining = !state.demoMode ? pending.length : 0;
+    final local = state.demoMode || (failed && !hasFilters && items.isEmpty);
+    final matches = local
+        ? saved
+              .where(
+                (i) => libraryMatches(
+                  i,
+                  type: type,
+                  query: query,
+                  genre: genre,
+                  minimum: minimum,
+                  maximum: maximum,
+                  providers: providers,
+                ),
+              )
+              .toList()
+        : items;
+    final emptyLibrary =
+        (total ?? (widget.watched ? state.watched : state.watchlist).length) ==
+        0;
+    final canContinue = !state.demoMode && hasMore && !failed;
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.watched ? 'Seen library' : 'Want to see'),
@@ -209,13 +283,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         onNotification: (n) {
           if (n.depth == 0 &&
               n.metrics.extentAfter < 400 &&
-              remaining > 0 &&
+              canContinue &&
               !loading) {
-            loadDetails();
+            loadPage();
           }
           return false;
         },
         child: CustomScrollView(
+          controller: scroll,
           slivers: [
             SliverToBoxAdapter(
               child: Padding(
@@ -224,7 +299,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   children: [
                     NexSearchField(
                       controller: search,
-                      onChanged: (value) => setState(() => query = value),
+                      onChanged: (value) => reset(
+                        update: () => query = value,
+                        waitForTyping: !state.demoMode,
+                      ),
                       hintText: 'Search your library',
                     ),
                     const SizedBox(height: 12),
@@ -243,13 +321,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                               label: Text(option.$2),
                               selected: type == option.$1,
                               onSelected: (_) {
-                                setState(() {
-                                  type = option.$1;
-                                  genre = null;
-                                  minimum = null;
-                                  maximum = null;
-                                });
-                                loadDetails();
+                                reset(
+                                  update: () {
+                                    type = option.$1;
+                                    genre = null;
+                                    minimum = null;
+                                    maximum = null;
+                                  },
+                                );
                               },
                             ),
                           ActionChip(
@@ -260,22 +339,26 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                           if (genre != null)
                             InputChip(
                               label: Text(genre!),
-                              onDeleted: () => setState(() => genre = null),
+                              onDeleted: () =>
+                                  reset(update: () => genre = null),
                             ),
                           if (minimum != null || maximum != null)
                             InputChip(
                               label: Text(
                                 '${minimum ?? 0}–${maximum ?? 'Any'} min',
                               ),
-                              onDeleted: () => setState(() {
-                                minimum = null;
-                                maximum = null;
-                              }),
+                              onDeleted: () => reset(
+                                update: () {
+                                  minimum = null;
+                                  maximum = null;
+                                },
+                              ),
                             ),
                           if (providers != null)
                             InputChip(
                               label: const Text('Selected services'),
-                              onDeleted: () => setState(() => providers = null),
+                              onDeleted: () =>
+                                  reset(update: () => providers = null),
                             ),
                         ],
                       ),
@@ -284,7 +367,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 ),
               ),
             ),
-            if (matches.isEmpty && !loading && remaining == 0)
+            if (matches.isEmpty &&
+                !loading &&
+                !canContinue &&
+                !failed &&
+                unavailable == 0)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.all(32),
@@ -296,14 +383,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       ),
                       const SizedBox(height: 14),
                       Text(
-                        source.isEmpty
+                        emptyLibrary
                             ? (widget.watched
                                   ? 'Nothing marked watched yet.'
                                   : 'Save movies and series you want to see.')
                             : 'No matching titles in your library.',
                         textAlign: TextAlign.center,
                       ),
-                      if (hasFilters && source.isNotEmpty)
+                      if (hasFilters && !emptyLibrary)
                         TextButton(
                           onPressed: clear,
                           child: const Text('Clear filters'),
@@ -334,41 +421,34 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               const SliverToBoxAdapter(
                 child: SizedBox(height: 380, child: PosterSkeletons()),
               ),
-            if (remaining > 0)
+            if (canContinue && !loading)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
-                  child: Column(
-                    children: [
-                      Text(
-                        '$remaining more saved titles to check for these filters.',
+                  child: Center(
+                    child: TextButton(
+                      onPressed: loadPage,
+                      child: Text(
+                        pending.isEmpty && matches.isNotEmpty
+                            ? 'Load more titles'
+                            : 'Continue checking saved titles',
                       ),
-                      TextButton(
-                        onPressed: loading ? null : loadDetails,
-                        child: const Text('Check more saved titles'),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
-            if (metadataFilter && failed.isNotEmpty)
+            if (failed || (!canContinue && unavailable > 0))
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
                   child: Column(
                     children: [
                       Text(
-                        'Details for ${failed.length} saved titles could not load. They have not been removed.',
+                        failed ? 'Could not load your library.' : 'Some saved titles could not be checked for these filters.',
                       ),
                       TextButton(
-                        onPressed: loading
-                            ? null
-                            : () {
-                                checked.removeAll(failed);
-                                failed.clear();
-                                loadDetails();
-                              },
-                        child: const Text('Retry missing details'),
+                        onPressed: loading ? null : (failed ? loadPage : reset),
+                        child: const Text('Try again'),
                       ),
                     ],
                   ),

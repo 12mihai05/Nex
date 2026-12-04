@@ -27,6 +27,7 @@ import {homeWindow,compactHomeRows} from './services/home-delivery.js';
 import { pickTitle } from "./services/pick.js";
 import { personalizationFor } from './services/personalization.js';
 import { catalogFilterSchema, filteredCatalog } from "./services/filtered-catalog.js";
+import {LibraryService,libraryQuery} from './services/library.js';
 import { createEpgProvider } from "./services/epg/provider.js";
 import { getDatabase } from "./db/client.js";
 import {calendarDay} from './domain/releases.js';
@@ -41,6 +42,7 @@ const app = new Hono<Env>();
 const config = getConfig();
 const users = new UserRepository();
 const catalog = createTmdbRepository();
+const library = new LibraryService(catalog);
 const ai = new AiService();
 const epg = new EpgService();
 const releases = new ReleaseTracking(catalog);
@@ -356,8 +358,9 @@ app.get("/api/tv/channels",async c=>{
   return c.json({data:await epg.listChannels(userId,profile.country,q,offset,c.req.query("favorites")==="true")});
 });
 app.get('/api/tv/guide',async c=>{
-  const input=z.object({start:z.iso.datetime(),q:z.string().max(100).default(''),offset:z.coerce.number().int().min(0).max(10000).default(0),favorites:z.enum(['true','false']).default('false')}).parse(c.req.query());
-  const start=new Date(input.start);
+  const input=z.object({start:z.iso.datetime().optional(),q:z.string().max(100).default(''),offset:z.coerce.number().int().min(0).max(10000).default(0),favorites:z.enum(['true','false']).default('false')}).parse(c.req.query());
+  const now=new Date();
+  const start=input.start?new Date(input.start):new Date(Math.floor(+now/1_800_000)*1_800_000);
   let channelIds:string[]|undefined;
   if(c.req.query('channelIds')) {
     try {channelIds=z.array(z.string().min(1).max(500)).min(1).max(20).parse(JSON.parse(z.string().max(11000).parse(c.req.query('channelIds'))));}
@@ -367,11 +370,11 @@ app.get('/api/tv/guide',async c=>{
   let parsedOrder:unknown={};
   if(rawOrder){try{parsedOrder=JSON.parse(z.string().max(16000).parse(rawOrder));}catch{throw new HTTPException(400,{message:'Invalid guide ordering.'});}}
   const orderOverrides=z.record(z.string().min(1).max(500),z.boolean()).refine(v=>Object.keys(v).length<=500).parse(parsedOrder);
-  if(+start<Date.now()-86400000||+start>Date.now()+14*86400000)throw new HTTPException(400,{message:'Choose a day within the available TV guide.'});
+  if(+start<+now-86400000||+start>+now+14*86400000)throw new HTTPException(400,{message:'Choose a day within the available TV guide.'});
   const userId=c.get('authSession').user.id,{profile}=await users.getSettings(userId);
   c.header('Cache-Control','private, no-store');
-  const [guide,preparation]=await Promise.all([epg.guide(userId,profile.country,start,new Date(+start+6*3600000),input.q,input.offset,input.favorites==='true',orderOverrides,channelIds),new EpgDemand().status(profile.country)]);
-  return c.json({data:{...guide,preparation}});
+  const [guide,preparation]=await Promise.all([epg.guide(userId,profile.country,start,new Date(+start+6*3600000),input.q,input.offset,input.favorites==='true',orderOverrides,channelIds,now),new EpgDemand().status(profile.country,now)]);
+  return c.json({data:{...guide,preparation,serverNow:now.toISOString()}});
 });
 app.post('/api/tv/prepare',async c=>{
   const {profile}=await users.getSettings(c.get('authSession').user.id);
@@ -438,6 +441,13 @@ app.delete("/api/me/taste", async (c) => { await users.clearTaste(c.get("authSes
 app.delete('/api/me/taste/entry',async c=>{
   const {dimension,key}=z.object({dimension:z.string().min(1).max(80),key:z.string().min(1).max(300)}).parse(c.req.query());
   await users.removeTaste(c.get('authSession').user.id,dimension,key);return c.body(null,204);
+});
+app.get('/api/me/library',async c=>{
+  const filters=libraryQuery.parse(c.req.query());
+  const userId=c.get('authSession').user.id;
+  const {profile,services}=await users.getSettings(userId);
+  const {items,...meta}=await library.page(userId,profile.country,services.map(service=>service.providerId),filters);
+  return c.json({data:{items,...meta}});
 });
 app.get("/api/me/watchlist", async (c) => c.json({ data: await users.listWatchlist(c.get("authSession").user.id) }));
 app.post("/api/me/watchlist", async (c) => { const body = titleActionSchema.parse(await c.req.json()); const userId=c.get("authSession").user.id; const {profile}=await users.getSettings(userId); const item=await catalog.getTitle(body.mediaType,body.tmdbId,profile.country); if (!item) throw new HTTPException(404); await users.addWatchlist(userId,item); await users.learnFromTitle(userId,item,"watchlist"); return c.json({ data: { saved: true } }, 201); });

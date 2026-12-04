@@ -26,7 +26,7 @@ export class EpgService {
   }
   constructor(private readonly db: NexDatabase = getDatabase(), private readonly provider: EpgProvider = createEpgProvider(), private readonly catalog: TmdbRepository = createTmdbRepository()) {}
 
-  async guide(userId:string,country:string,start:Date,end:Date,search='',offset=0,favoritesOnly=false,orderOverrides:Record<string,boolean>={},channelIds?:string[]){
+  async guide(userId:string,country:string,start:Date,end:Date,search='',offset=0,favoritesOnly=false,orderOverrides:Record<string,boolean>={},channelIds?:string[],now=new Date()){
     const favorite=sql<boolean>`exists(select 1 from channel_favorites f where f.channel_id=${channels.id} and f.user_id=${userId})`.mapWith(Boolean);
     // A browsing session keeps its old order while favorite mutations persist.
     // This affects only public channel ordering, never ownership or country scope.
@@ -34,7 +34,7 @@ export class EpgService {
     const orderingFavorite=entries.length?sql`case ${sql.join(entries.map(([id,value])=>sql`when ${channels.id}=${id} then ${value?1:0}`),sql` `)} else ${favorite} end`:favorite;
     // Keep the channel roster stable across time windows. An empty six-hour
     // window must not reorder pagination or hide a channel with later listings.
-    const retained=sql<boolean>`exists(select 1 from epg_programs p where p.channel_id=${channels.id} and p.end_at > ${Date.now()})`;
+    const retained=sql<boolean>`exists(select 1 from epg_programs p where p.channel_id=${channels.id} and p.end_at > ${+now})`;
     const page=await this.db.select({id:channels.id,name:channels.displayName,logoUrl:channels.logoUrl,favorite}).from(channels)
       .where(and(eq(channels.country,country),eq(channels.active,true),channelIds?inArray(channels.id,channelIds):retained,sql`instr(lower(${channels.displayName}),lower(${search}))>0`,favoritesOnly?orderingFavorite:undefined))
       .orderBy(desc(orderingFavorite),channels.displayName,channels.id).limit(21).offset(channelIds?0:offset);
@@ -44,8 +44,39 @@ export class EpgService {
       .orderBy(epgPrograms.channelId,epgPrograms.startAt,epgPrograms.id):[];
     const grouped=new Map<string,typeof programs>();
     for(const p of programs){const group=grouped.get(p.channelId)??[];group.push(p);grouped.set(p.channelId,group);}
-    const coverage=channelIds?[]:await this.db.select({end:sql<number|null>`max(${epgPrograms.endAt})`.mapWith(Number)}).from(epgPrograms).innerJoin(channels,eq(channels.id,epgPrograms.channelId)).where(and(eq(channels.country,country),eq(channels.active,true)));
-    return {channels:selected.map(c=>({...c,programs:(grouped.get(c.id)??[]).map(p=>({...p,channel:{id:c.id,name:c.name},favorite:c.favorite}))})),hasMore:page.length>20,start:start.toISOString(),end:end.toISOString(),...(!channelIds?{coverageEnd:coverage[0]?.end?new Date(coverage[0].end).toISOString():null}:{})};
+    const coverage=channelIds||offset>0?undefined:await this.guideCoverage(country,now);
+    return {
+      channels:selected.map(c=>({...c,programs:(grouped.get(c.id)??[]).map(p=>({...p,channel:{id:c.id,name:c.name},favorite:c.favorite}))})),
+      hasMore:page.length>20,start:start.toISOString(),end:end.toISOString(),
+      ...coverage,
+    };
+  }
+
+  private async guideCoverage(country:string,now:Date){
+    const sourceId=`iptv-org:${country}`;
+    const [coverage,latest,successful]=await Promise.all([
+      this.db.select({
+        end:sql<number|null>`max(${epgPrograms.endAt})`,
+        channelsWithListings:sql<number>`count(distinct ${channels.id})`.mapWith(Number),
+      }).from(channels)
+        .innerJoin(epgPrograms,eq(channels.id,epgPrograms.channelId))
+        .where(and(eq(channels.country,country),eq(channels.active,true),gt(epgPrograms.endAt,now))),
+      this.db.select({status:epgSyncRuns.status}).from(epgSyncRuns).where(eq(epgSyncRuns.sourceId,sourceId))
+        .orderBy(desc(epgSyncRuns.startedAt)).limit(1),
+      this.db.select({finishedAt:epgSyncRuns.finishedAt}).from(epgSyncRuns)
+        .where(and(eq(epgSyncRuns.sourceId,sourceId),eq(epgSyncRuns.status,'success')))
+        .orderBy(desc(epgSyncRuns.startedAt)).limit(1),
+    ]);
+    const end=coverage[0]?.end;
+    const lastSuccess=successful[0]?.finishedAt;
+    return {
+      coverageEnd:end==null?null:new Date(Number(end)).toISOString(),
+      coverage:{
+        channelsWithListings:coverage[0]?.channelsWithListings??0,
+        lastSuccessfulSyncAt:lastSuccess?.toISOString()??null,
+        syncStale:latest[0]?.status==='failed'||Boolean(lastSuccess&&+now-+lastSuccess>30*3600000),
+      },
+    };
   }
 
   async chatChannels(country:string){

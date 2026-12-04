@@ -10,10 +10,12 @@ class ReminderSheet extends StatefulWidget {
     required this.program,
     this.saved = false,
     this.onBack,
+    this.currentTime,
   });
   final VoidCallback? onBack;
   final TvProgram program;
   final bool saved;
+  final DateTime Function()? currentTime;
   @override
   State<ReminderSheet> createState() => _ReminderSheetState();
 }
@@ -35,7 +37,9 @@ class _ReminderSheetState extends State<ReminderSheet> {
     final value = offset;
     if (value == null || value < 0 || value > 1440) {
       setState(() => error = 'Enter whole minutes from 0 to 1440.');
-    } else if (!notificationTime!.isAfter(DateTime.now())) {
+    } else if (!notificationTime!.isAfter(
+      widget.currentTime?.call() ?? DateTime.now(),
+    )) {
       setState(() => error = 'That time has passed. Choose fewer minutes.');
     } else {
       Navigator.pop(context, value);

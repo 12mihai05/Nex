@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,13 +24,14 @@ ContentItem title(int id, {String mediaType = 'movie', int? runtime = 100}) =>
     });
 
 class LibraryApi extends OfflineCatalogApi {
-  final requests = <int>[];
-  int active = 0, maxActive = 0;
+  final requests = <Map<String, String>>[];
+  int titleLookups = 0;
+  Completer<Map<String, dynamic>>? slowSearch;
   @override
   Future<List<Map<String, dynamic>>> list(String path) async {
     if (path == '/api/me/history' || path == '/api/me/watchlist') {
       return List.generate(
-        36,
+        96,
         (i) => {
           'tmdbId': i + 1,
           'mediaType': 'movie',
@@ -41,24 +44,61 @@ class LibraryApi extends OfflineCatalogApi {
 
   @override
   Future<ContentItem> title(String type, int id) async {
-    requests.add(id);
-    active++;
-    if (active > maxActive) maxActive = active;
-    await Future<void>.value();
-    active--;
-    return ContentItem.fromJson({
-      'id': id,
-      'mediaType': type,
-      'title': 'Saved title $id',
-      'genres': ['Drama'],
-      'runtimeMinutes': 60 + id,
-      'posterUrl': 'https://image.tmdb.org/t/p/w342/test-$id.jpg',
-    });
+    titleLookups++;
+    return titleFixture(id);
+  }
+
+  static ContentItem titleFixture(int id) => ContentItem.fromJson({
+    'id': id,
+    'title': 'Saved title $id',
+    'mediaType': 'movie',
+    'genres': ['Drama'],
+    'runtimeMinutes': id < 75 ? 80 : 110,
+  });
+
+  @override
+  Future<Map<String, dynamic>> object(String path) async {
+    final uri = Uri.parse(path);
+    if (uri.path != '/api/me/library') return super.object(path);
+    final parameters = uri.queryParameters;
+    requests.add(parameters);
+    if (parameters['q'] == 'previous') return slowSearch!.future;
+    final offset = int.tryParse(parameters['cursor'] ?? '') ?? 0;
+    final limit = int.parse(parameters['limit']!);
+    final minimum = int.tryParse(parameters['min'] ?? '');
+    final query = parameters['q'] ?? '';
+    final ids = [
+      for (var id = 1; id <= 96; id++)
+        if (libraryMatches(titleFixture(id), query: query, minimum: minimum))
+          id,
+    ];
+    if (parameters['cursor'] == null && minimum != null) {
+      return {'items': [], 'total': 96, 'hasMore': true, 'nextCursor': '0'};
+    }
+    final page = ids.skip(offset).take(limit).toList();
+    return {
+      'items': [
+        for (final id in page)
+          {
+            'id': id,
+            'title': 'Saved title $id',
+            'mediaType': 'movie',
+            'genres': ['Drama'],
+            'runtimeMinutes': id < 75 ? 80 : 110,
+            'posterUrl': 'https://image.tmdb.org/t/p/w342/test-$id.jpg',
+          },
+      ],
+      'total': 96,
+      'hasMore': offset + page.length < ids.length,
+      'nextCursor': '${offset + page.length}',
+    };
   }
 }
 
 void main() {
-  testWidgets('Seen artwork hydration is retained on re-entry', (tester) async {
+  testWidgets('Seen renders paged artwork without per-title calls', (
+    tester,
+  ) async {
     final api = LibraryApi();
     final container = ProviderContainer(
       overrides: [nexApiClientProvider.overrideWithValue(api)],
@@ -71,19 +111,51 @@ void main() {
     );
     await tester.pumpWidget(screen());
     await tester.pumpAndSettle();
-    expect(api.requests.where((id) => id == 1).length, 1);
+    expect(api.titleLookups, 0);
     expect(
-      container
-          .read(appControllerProvider.notifier)
-          .catalog
-          .firstWhere((i) => i.id == 1)
+      tester
+          .widgetList<ContentCard>(find.byType(ContentCard))
+          .first
+          .item
           .posterUrl,
       isNotNull,
     );
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(screen());
     await tester.pumpAndSettle();
-    expect(api.requests.where((id) => id == 1).length, 1);
+    expect(api.titleLookups, 0);
+  });
+  testWidgets('a late response cannot overwrite a newer search', (
+    tester,
+  ) async {
+    final api = LibraryApi()..slowSearch = Completer();
+    final c = ProviderContainer(
+      overrides: [nexApiClientProvider.overrideWithValue(api)],
+    );
+    addTearDown(c.dispose);
+    await c.read(appControllerProvider.notifier).restoreSession();
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: const MaterialApp(home: LibraryScreen(watched: true)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'previous');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(api.requests.last['q'], 'previous');
+    await tester.enterText(find.byType(TextField), 'Saved title 96');
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ContentCard, 'Saved title 96'), findsOneWidget);
+    api.slowSearch!.complete({
+      'items': [
+        {'id': 112, 'title': 'Stale result', 'mediaType': 'movie'},
+      ],
+      'hasMore': false,
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Stale result'), findsNothing);
+    expect(find.widgetWithText(ContentCard, 'Saved title 96'), findsOneWidget);
   });
   test('library filters combine type, genre, runtime, title and included services without guessing unknowns', () {
     final movie = title(1);
@@ -146,7 +218,7 @@ void main() {
   );
   for (final watched in [false, true]) {
     testWidgets(
-      '${watched ? 'Seen' : 'Want to see'} filters check beyond first batch and preserve flags',
+      '${watched ? 'Seen' : 'Want to see'} fills a matching page past an empty scan and preserves flags',
       (tester) async {
         final api = LibraryApi();
         final c = ProviderContainer(
@@ -155,7 +227,6 @@ void main() {
         addTearDown(c.dispose);
         await c.read(appControllerProvider.notifier).restoreSession();
         api.requests.clear();
-        api.maxActive = 0;
         final beforeSeen = Set.of(c.read(appControllerProvider).watched),
             beforeSaved = Set.of(c.read(appControllerProvider).watchlist);
         await tester.pumpWidget(
@@ -165,7 +236,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(api.requests.length, 12);
+        expect(api.requests.length, 1);
         expect(
           tester
               .widgetList<ContentCard>(find.byType(ContentCard))
@@ -184,21 +255,26 @@ void main() {
         await tester.ensureVisible(find.text('Show titles'));
         await tester.tap(find.text('Show titles'));
         await tester.pumpAndSettle();
-        expect(
-          api.requests.length,
-          24,
-        ); // 12 artwork repairs, then 12 filtered titles.
-        expect(
-          find.textContaining('more saved titles to check'),
-          findsOneWidget,
+        expect(api.requests.length, 3);
+        expect(api.requests[1]['min'], '90');
+        expect(api.requests[2]['cursor'], '0');
+        expect(api.requests[2]['limit'], '20');
+        expect(find.text('Saved title 75'), findsOneWidget);
+        expect(find.text('Saved title 1'), findsNothing);
+        await tester.scrollUntilVisible(
+          find.widgetWithText(ContentCard, 'Saved title 96'),
+          300,
+          scrollable: find
+              .descendant(
+                of: find.byType(CustomScrollView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
         );
-        for (var i = 0; i < 3 && api.requests.length < 36; i++) {
-          await tester.ensureVisible(find.text('Check more saved titles'));
-          await tester.tap(find.text('Check more saved titles'));
-          await tester.pumpAndSettle();
-        }
-        expect(api.requests.toSet().length, 36);
-        expect(api.maxActive, lessThanOrEqualTo(4));
+        await tester.pumpAndSettle();
+        expect(api.requests.last['cursor'], '20');
+        expect(find.text('Load more titles'), findsNothing);
+        expect(api.titleLookups, 0);
         expect(c.read(appControllerProvider).watched, beforeSeen);
         expect(c.read(appControllerProvider).watchlist, beforeSaved);
         expect(tester.takeException(), isNull);

@@ -12,6 +12,7 @@ import 'package:nex/src/state/app_controller.dart';
 import 'library_restore_test.dart' show OfflineCatalogApi;
 
 class ChannelApi extends OfflineCatalogApi {
+  DateTime serverNow = DateTime.now().toUtc();
   int schedules = 0;
   final queries = <String>[];
   final save = Completer<void>();
@@ -19,8 +20,13 @@ class ChannelApi extends OfflineCatalogApi {
   Future<Map<String, dynamic>> object(String path) async {
     if (!path.startsWith('/api/tv/guide')) return super.object(path);
     queries.add(path);
+    final start =
+        Uri.parse(path).queryParameters['start'] ?? serverNow.toIso8601String();
     return {
       'hasMore': false,
+      'serverNow': serverNow.toIso8601String(),
+      'start': start,
+      'coverageEnd': serverNow.add(const Duration(days: 3)).toIso8601String(),
       'channels': [
         {
           'id': 'ro:test',
@@ -80,11 +86,19 @@ class WindowTvApi extends ChannelApi {
   Future<Map<String, dynamic>> object(String path) async {
     if (!path.startsWith('/api/tv/guide')) return super.object(path);
     queries.add(path);
-    final begin = DateTime.parse(Uri.parse(path).queryParameters['start']!);
+    final supplied = Uri.parse(path).queryParameters['start'];
+    final begin = supplied == null
+        ? DateTime.fromMillisecondsSinceEpoch(
+            (serverNow.millisecondsSinceEpoch ~/ 1800000) * 1800000,
+            isUtc: true,
+          )
+        : DateTime.parse(supplied);
     origin ??= begin;
     final window = begin.difference(origin!).inHours ~/ 6;
     return {
       'hasMore': false,
+      'serverNow': serverNow.toIso8601String(),
+      'start': begin.toIso8601String(),
       'coverageEnd': origin!.add(const Duration(days: 5)).toIso8601String(),
       'channels': [
         {
@@ -163,6 +177,53 @@ class BusyTvApi extends ChannelApi {
 }
 
 void main() {
+  for (final shift in [-1, 1]) {
+    testWidgets('Now uses server time with a phone clock off by $shift day', (
+      tester,
+    ) async {
+      final api = WindowTvApi()
+        ..serverNow = DateTime.now().toUtc().add(Duration(days: shift));
+      final container = ProviderContainer(
+        overrides: [nexApiClientProvider.overrideWithValue(api)],
+      );
+      addTearDown(container.dispose);
+      await container.read(appControllerProvider.notifier).restoreSession();
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: TvScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        api.origin!.difference(api.serverNow).inMinutes.abs(),
+        lessThan(30),
+      );
+      expect(Uri.parse(api.queries.first).queryParameters['start'], isNull);
+      expect(find.text('Window 0'), findsOneWidget);
+      int initialWindowReads() =>
+          api.queries.where((uri) => !uri.contains('channelIds')).length;
+      final initialReads = initialWindowReads();
+      await tester.tap(find.text('Now'));
+      await tester.pumpAndSettle();
+      expect(find.text('Window 0'), findsOneWidget);
+      expect(initialWindowReads(), initialReads);
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pumpAndSettle();
+      expect(initialWindowReads(), greaterThan(initialReads));
+      expect(find.text('Window 0'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
   test(
     'day choices omit a final partial day and preserve the previous full day',
     () {
@@ -249,9 +310,8 @@ void main() {
           .where((q) => q.contains('channelIds'))
           .toList();
       expect(windows, isNotEmpty);
-      final first = DateTime.parse(
-        Uri.parse(api.queries.first).queryParameters['start']!,
-      );
+      expect(Uri.parse(api.queries.first).queryParameters['start'], isNull);
+      final first = api.serverNow;
       expect(
         windows.any(
           (q) =>

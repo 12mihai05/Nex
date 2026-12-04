@@ -8,9 +8,15 @@ import 'reminder_sheet.dart';
 import 'skeleton.dart';
 
 class ProgrammeSheet extends ConsumerStatefulWidget {
-  const ProgrammeSheet({super.key, required this.program, this.saved = false});
+  const ProgrammeSheet({
+    super.key,
+    required this.program,
+    this.saved = false,
+    this.currentTime,
+  });
   final TvProgram program;
   final bool saved;
+  final DateTime Function()? currentTime;
   @override
   ConsumerState<ProgrammeSheet> createState() => _ProgrammeSheetState();
 }
@@ -50,6 +56,7 @@ class _ProgrammeSheetState extends ConsumerState<ProgrammeSheet> {
             ? ReminderSheet(
                 program: p,
                 saved: widget.saved,
+                currentTime: widget.currentTime,
                 onBack: () => setState(() => reminder = false),
               )
             : SafeArea(
@@ -166,7 +173,10 @@ class _ProgrammeSheetState extends ConsumerState<ProgrammeSheet> {
                       child: SizedBox(
                         width: double.infinity,
                         child:
-                            p.startsAt.isAfter(DateTime.now()) || widget.saved
+                            p.startsAt.isAfter(
+                                  widget.currentTime?.call() ?? DateTime.now(),
+                                ) ||
+                                widget.saved
                             ? FilledButton.icon(
                                 onPressed: () =>
                                     setState(() => reminder = true),
