@@ -17,19 +17,7 @@ class ContentShelf extends ConsumerWidget {
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(row.title, style: Theme.of(context).textTheme.titleLarge),
-              if (row.subtitle != null) ...[
-                const SizedBox(height: 3),
-                Text(
-                  row.subtitle!,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-            ],
-          ),
+          child: Text(row.title, style: Theme.of(context).textTheme.titleLarge),
         ),
         const SizedBox(height: 14),
         SizedBox(

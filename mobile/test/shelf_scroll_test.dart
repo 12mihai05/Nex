@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nex/src/core/theme.dart';
 import 'package:nex/src/models/content.dart';
 import 'package:nex/src/widgets/content_row.dart';
 import 'package:nex/src/widgets/skeleton.dart';
@@ -15,6 +16,39 @@ ContentRow shelf(String name, {int start = 0}) => ContentRow(name, null, [
 ]);
 
 void main() {
+  testWidgets('Home shelf loading and loaded cards align with large text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    for (final theme in [NexTheme.light, NexTheme.dark]) {
+      Future<void> show(Widget child) => tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: theme,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(1.7)),
+              child: child!,
+            ),
+            home: Scaffold(body: SingleChildScrollView(child: child)),
+          ),
+        ),
+      );
+
+      await show(const HomeSkeleton(showHero: false));
+      final loadingTop = tester.getTopLeft(find.byType(ListView).first);
+      await show(ContentShelf(row: shelf('For you')));
+      final loadedTop = tester.getTopLeft(find.byType(ListView));
+      expect(loadedTop.dx, loadingTop.dx);
+      expect(loadedTop.dy, closeTo(loadingTop.dy, 1));
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets(
     'new loaded rows start at the first card and returning rows retain only their own offset',
     (tester) async {

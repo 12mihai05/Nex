@@ -158,49 +158,62 @@ class HomeSkeleton extends StatelessWidget {
   const HomeSkeleton({super.key, this.showHero = true});
   final bool showHero;
   @override
-  Widget build(BuildContext context) => NexSkeleton(
-    child: Column(
-      children: [
-        if (showHero)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 8, 16, 32),
-            child: AspectRatio(
-              aspectRatio: .86,
-              child: SkeletonBlock(radius: 28),
+  Widget build(BuildContext context) {
+    final titlePainter = TextPainter(
+      text: TextSpan(style: Theme.of(context).textTheme.titleLarge),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    );
+    final titleHeight = titlePainter.preferredLineHeight;
+    titlePainter.dispose();
+    return NexSkeleton(
+      child: Column(
+        children: [
+          if (showHero)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 8, 16, 32),
+              child: AspectRatio(
+                aspectRatio: .86,
+                child: SkeletonBlock(radius: 28),
+              ),
             ),
-          ),
-        for (
-          var i = 0;
-          i < (MediaQuery.sizeOf(context).height / 350).ceil();
-          i++
-        ) ...[
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 20),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: SkeletonBlock(height: 22, width: 190, radius: 4),
-            ),
-          ),
-          const SizedBox(height: 14),
-          SizedBox(
-            height: 284,
-            child: ListView.separated(
-              key: PageStorageKey('home-skeleton-$i'),
-              primary: false,
-              physics: const NeverScrollableScrollPhysics(),
+          for (
+            var i = 0;
+            i < (MediaQuery.sizeOf(context).height / 350).ceil();
+            i++
+          ) ...[
+            Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
-              scrollDirection: Axis.horizontal,
-              itemCount: 4,
-              separatorBuilder: (_, _) => const SizedBox(width: 13),
-              itemBuilder: (_, _) =>
-                  const SizedBox(width: 144, child: PosterCardSkeleton()),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: SkeletonBlock(
+                  height: titleHeight,
+                  width: 190,
+                  radius: 4,
+                ),
+              ),
             ),
-          ),
-          const SizedBox(height: 30),
+            const SizedBox(height: 14),
+            SizedBox(
+              height: 284,
+              child: ListView.separated(
+                key: PageStorageKey('home-skeleton-$i'),
+                primary: false,
+                physics: const NeverScrollableScrollPhysics(),
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                scrollDirection: Axis.horizontal,
+                itemCount: 4,
+                separatorBuilder: (_, _) => const SizedBox(width: 13),
+                itemBuilder: (_, _) =>
+                    const SizedBox(width: 144, child: PosterCardSkeleton()),
+              ),
+            ),
+            const SizedBox(height: 30),
+          ],
         ],
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 class ChannelListSkeleton extends StatelessWidget {
