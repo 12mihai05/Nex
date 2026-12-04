@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nex/src/state/app_controller.dart';
 import 'package:nex/src/screens/upcoming_movies.dart';
-import 'package:nex/src/screens/browse_screen.dart';
+import 'package:nex/src/screens/home_shell.dart';
 import 'package:nex/src/widgets/programme_sheet.dart';
 import 'package:nex/src/widgets/reminder_sheet.dart';
 import 'package:nex/src/widgets/release_details.dart';
@@ -64,7 +64,7 @@ Future<ProviderContainer> viewer(ReleaseApi api) async {
 
 void main() {
   testWidgets(
-    'Upcoming is inside Filters, not another Home chip, and preserves Movies selection',
+    'Cinema releases are a Home destination and returning preserves Movies selection',
     (tester) async {
       final c = ProviderContainer();
       addTearDown(c.dispose);
@@ -72,19 +72,30 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: c,
-          child: const MaterialApp(home: BrowseScreen()),
+          child: const MaterialApp(home: HomeShell()),
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Upcoming'), findsNothing);
+      expect(find.text('Coming to cinemas').hitTestable(), findsOneWidget);
       await tester.tap(find.text('Movies'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Filters'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Upcoming in cinemas'));
+      final filterSheet = find.byType(BottomSheet);
+      expect(
+        find.descendant(
+          of: filterSheet,
+          matching: find.textContaining('cinemas'),
+        ),
+        findsNothing,
+      );
+      Navigator.of(tester.element(filterSheet)).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Coming to cinemas').hitTestable());
       await tester.pumpAndSettle();
       expect(find.byType(UpcomingMovies), findsOneWidget);
-      await tester.tap(find.byTooltip('Back to streaming'));
+      expect(find.text('Romania'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back to Home'));
       await tester.pumpAndSettle();
       expect(
         tester
@@ -92,6 +103,53 @@ void main() {
             .selected,
         isTrue,
       );
+    },
+  );
+  testWidgets(
+    'Cinema list loads on entry and keeps its scroll position on return',
+    (tester) async {
+      final api = ReleaseApi();
+      final c = await viewer(api);
+      addTearDown(c.dispose);
+      api.pending.complete({
+        'data': [
+          for (var id = 1; id <= 12; id++)
+            {
+              'id': id,
+              'mediaType': 'movie',
+              'title': 'December release $id',
+              'releaseDate': '2026-12-18',
+              'releaseCountry': 'RO',
+            },
+        ],
+        'meta': {'hasMore': false, 'day': '2026-12-05'},
+      });
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: c,
+          child: const MaterialApp(home: HomeShell()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(api.pages, isEmpty);
+      await tester.tap(find.text('Coming to cinemas').hitTestable());
+      await tester.pumpAndSettle();
+      final cinema = find.byType(UpcomingMovies);
+      expect(find.text('Cinema · 18 Dec 2026'), findsWidgets);
+      final scroll = find.descendant(
+        of: cinema,
+        matching: find.byType(Scrollable),
+      );
+      final position = tester.state<ScrollableState>(scroll).position;
+      position.jumpTo(400);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Back to Home'));
+      await tester.pumpAndSettle();
+      expect(cinema, findsNothing);
+      await tester.tap(find.text('Coming to cinemas').hitTestable());
+      await tester.pumpAndSettle();
+      expect(tester.state<ScrollableState>(scroll).position.pixels, 400);
+      expect(api.pages, [1]);
     },
   );
   testWidgets(

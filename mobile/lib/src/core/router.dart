@@ -24,6 +24,7 @@ final router = GoRouter(
       path: '/home',
       builder: (_, state) => HomeShell(
         openTv: state.uri.queryParameters['tv'] == '1',
+        openCinemas: state.uri.queryParameters['cinemas'] == '1',
         openChat: state.uri.queryParameters['chat'] == '1',
       ),
     ),
@@ -43,6 +44,7 @@ final router = GoRouter(
     ),
     GoRoute(path: '/catalog', redirect: (_, _) => '/home'),
     GoRoute(path: '/channels', redirect: (_, _) => '/home?tv=1'),
+    GoRoute(path: '/cinemas', redirect: (_, _) => '/home?cinemas=1'),
     GoRoute(path: '/profile', builder: (_, _) => const ProfileScreen()),
     GoRoute(
       path: '/notifications',

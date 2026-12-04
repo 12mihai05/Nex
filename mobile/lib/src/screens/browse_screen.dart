@@ -15,22 +15,22 @@ import '../widgets/catalog_filter_sheet.dart';
 import '../widgets/streaming_service_chips.dart';
 import '../widgets/title_extras.dart';
 import '../data/api_client.dart';
-import 'upcoming_movies.dart';
 
 class BrowseScreen extends ConsumerStatefulWidget {
   const BrowseScreen({
     super.key,
     this.showHeader = true,
     this.bottomClearance = 0,
+    this.secondaryActions,
   });
   final bool showHeader;
   final double bottomClearance;
+  final Widget? secondaryActions;
   @override
   ConsumerState<BrowseScreen> createState() => _BrowseScreenState();
 }
 
 class _BrowseScreenState extends ConsumerState<BrowseScreen> {
-  bool upcoming = false;
   String type = 'any';
   String watchStatus = 'new';
   Set<int>? providers;
@@ -227,9 +227,6 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
       useSafeArea: true,
       showDragHandle: true,
       builder: (_) => CatalogFilterSheet(
-        onUpcoming: () {
-          if (mounted) setState(() => upcoming = true);
-        },
         type: type,
         genre: genre,
         min: minimum,
@@ -309,16 +306,6 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
     final hero = hasFilters
         ? rows.firstOrNull?.items.firstOrNull
         : controller.browseHero;
-    if (upcoming) {
-      return Scaffold(
-        appBar: widget.showHeader ? const NexTopBar() : null,
-        body: UpcomingMovies(
-          key: ValueKey(state.country),
-          bottomClearance: widget.bottomClearance,
-          onClose: () => setState(() => upcoming = false),
-        ),
-      );
-    }
     return Scaffold(
       appBar: widget.showHeader ? const NexTopBar() : null,
       body: RefreshIndicator(
@@ -341,7 +328,12 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
             slivers: [
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    0,
+                    16,
+                    widget.secondaryActions == null ? 12 : 0,
+                  ),
                   child: Wrap(
                     spacing: 8,
                     children: [
@@ -411,6 +403,8 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
                   ),
                 ),
               ),
+              if (widget.secondaryActions case final actions?)
+                SliverToBoxAdapter(child: actions),
               if (filtering || (state.busy && hero == null))
                 const SliverToBoxAdapter(child: HomeSkeleton()),
               if (filterError != null)

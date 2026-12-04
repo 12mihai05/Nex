@@ -106,7 +106,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       final tapNotification = NotificationService.instance.onReleaseTap;
       expect(tapNotification, isNotNull);
-      await tester.tap(find.text('TV'));
+      await tester.tap(find.text('TV Guide'));
       await tester.pump();
       expect(api.guideCalls, 1);
       await tester.tap(find.byTooltip('Open Chat'));
@@ -151,7 +151,7 @@ void main() {
 
       await tester.tap(find.byTooltip('Close Chat'));
       await tester.pump(const Duration(milliseconds: 400));
-      await tester.tap(find.text('Streaming'));
+      await tester.tap(find.byTooltip('Back to Home'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Profile'));
       await tester.pumpAndSettle();
@@ -206,12 +206,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final navigation = find.byType(SegmentedButton<bool>);
       expect(find.byType(NavigationBar), findsNothing);
-      expect(tester.widget<SegmentedButton<bool>>(navigation).selected, {
-        false,
-      });
-      await tester.tap(find.text('TV'));
+      expect(find.byType(SegmentedButton<bool>), findsNothing);
+      expect(find.text('Coming to cinemas').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('TV Guide').hitTestable());
       await tester.pumpAndSettle();
       expect(
         tester.widget<TvGuideScreen>(find.byType(TvGuideScreen)).active,
@@ -250,7 +248,7 @@ void main() {
         tester.widget<TvGuideScreen>(find.byType(TvGuideScreen)).active,
         isTrue,
       );
-      expect(tester.widget<SegmentedButton<bool>>(navigation).selected, {true});
+      expect(find.widgetWithText(AppBar, 'TV Guide'), findsOneWidget);
       await tester.tap(find.byTooltip('Open Chat'));
       await tester.pumpAndSettle();
       expect(
@@ -261,9 +259,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(tester.widget<SegmentedButton<bool>>(navigation).selected, {
-        false,
-      });
+      expect(find.byTooltip('Back to Home'), findsNothing);
+      expect(find.text('TV Guide').hitTestable(), findsOneWidget);
       expect(find.byType(BrowseScreen), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },

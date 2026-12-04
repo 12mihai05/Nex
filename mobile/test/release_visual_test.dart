@@ -186,9 +186,7 @@ void main() {
             home: RepaintBoundary(
               key: key,
               child: Scaffold(
-                body: SafeArea(
-                  child: CatalogFilterSheet(type: 'movie', onUpcoming: () {}),
-                ),
+                body: SafeArea(child: CatalogFilterSheet(type: 'movie')),
               ),
             ),
           ),

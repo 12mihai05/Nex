@@ -12,7 +12,10 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:nex/src/data/api_client.dart';
 import 'package:nex/src/state/app_controller.dart';
 import 'package:nex/src/screens/home_shell.dart';
+import 'package:nex/src/screens/upcoming_movies.dart';
+import 'package:nex/src/core/date_labels.dart';
 import 'package:nex/src/core/theme.dart';
+import 'package:nex/src/widgets/content_card.dart';
 
 // Real HTTP and image-cache timers need the live clock, not a fake-async widget
 // clock. Ordinary offline widget tests retain the automated binding.
@@ -262,19 +265,21 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       // The catalog includes library titles, including Seen titles intentionally
       // excluded from the Home hero. Assert the actual presentation selection.
-      expect(find.text(controller.browseHero!.title), findsWidgets);
-      await tester.runAsync(() async {
+      final homeTitle = controller.browseHero!.title;
+      expect(find.text(homeTitle), findsWidgets);
+      Future<void> capture(String name) => tester.runAsync(() async {
         final image =
             await (boundaryKey.currentContext!.findRenderObject()!
                     as RenderRepaintBoundary)
                 .toImage();
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
         await Directory('build/verification').create(recursive: true);
-        await File('build/verification/live-browse.png')
+        await File('build/verification/live-$name.png')
             .writeAsBytes(bytes!.buffer.asUint8List());
         image.dispose();
       });
-      await tester.tap(find.byIcon(Icons.live_tv_outlined));
+      await capture('browse');
+      await tester.tap(find.text('TV Guide').hitTestable());
       await tester.pump();
       for (var attempt = 0; attempt < 45; attempt++) {
         await tester.runAsync(
@@ -286,16 +291,59 @@ void main() {
       expect(find.text('Find a channel'), findsOneWidget);
       expect(find.byTooltip('Favourite channel'), findsWidgets);
       expect(tester.takeException(), isNull);
-      await tester.runAsync(() async {
-        final image =
-            await (boundaryKey.currentContext!.findRenderObject()!
-                    as RenderRepaintBoundary)
-                .toImage();
-        final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-        await File('build/verification/live-tv.png')
-            .writeAsBytes(bytes!.buffer.asUint8List());
-        image.dispose();
-      });
+      await capture('tv');
+      await tester.tap(find.byTooltip('Back to Home'));
+      await tester.pump();
+      expect(find.text(homeTitle), findsWidgets);
+
+      final api = container.read(nexApiClientProvider);
+      final cinemaPage = (await tester.runAsync(() => api.upcoming(1)))!;
+      final cinemaTitles = (cinemaPage['data'] as List).cast<Map>();
+      expect(
+        cinemaTitles,
+        isNotEmpty,
+        reason: 'The cinema smoke test needs a populated country feed',
+      );
+      final expectedTitles = {
+        for (final title in cinemaTitles) title['id']: title,
+      };
+      await tester.tap(find.text('Coming to cinemas').hitTestable());
+      await tester.pump();
+      final cinemaCards = find.descendant(
+        of: find.byType(UpcomingMovies),
+        matching: find.byType(ContentCard),
+      );
+      for (
+        var attempt = 0;
+        attempt < 45 && cinemaCards.evaluate().isEmpty;
+        attempt++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(seconds: 1)),
+        );
+        await tester.pump();
+      }
+      expect(cinemaCards, findsWidgets);
+      final cinemaTitle = tester.widget<ContentCard>(cinemaCards.first).item;
+      expect(expectedTitles, contains(cinemaTitle.id));
+      final expected = expectedTitles[cinemaTitle.id]!;
+      expect(cinemaTitle.title, expected['title']);
+      expect(cinemaTitle.releaseDate, expected['releaseDate']);
+      final date = calendarDateLabel(cinemaTitle.releaseDate, shortMonth: true);
+      expect(date, isNotNull);
+      expect(
+        find.descendant(
+          of: cinemaCards.first,
+          matching: find.textContaining(date!),
+        ),
+        findsOneWidget,
+      );
+      await capture('cinemas');
+      await tester.tap(find.byTooltip('Back to Home'));
+      await tester.pump();
+      expect(find.text(homeTitle), findsWidgets);
+      expect(find.byType(UpcomingMovies), findsNothing);
+      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
     skip: Platform.environment['NEX_TEST_PASSWORD'] == null,

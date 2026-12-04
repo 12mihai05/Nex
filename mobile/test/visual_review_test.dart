@@ -187,7 +187,7 @@ void main() {
             Navigator.of(tester.element(find.text('Another one'))).pop();
             await tester.pump(const Duration(milliseconds: 400));
 
-            await tester.tap(find.text('TV').hitTestable());
+            await tester.tap(find.text('TV Guide').hitTestable());
             await capture('tv-guide');
             await tester.tap(find.text('Interstellar').hitTestable().first);
             await capture('reminder-controls');
@@ -205,7 +205,11 @@ void main() {
             await capture('chat-expanded');
             await tester.tap(find.byTooltip('Close Chat'));
             await tester.pump(const Duration(milliseconds: 400));
-            await tester.tap(find.text('Streaming').hitTestable());
+            await tester.tap(find.byTooltip('Back to Home'));
+            await tester.pump(const Duration(milliseconds: 400));
+            await tester.tap(find.text('Coming to cinemas').hitTestable());
+            await capture('cinemas');
+            await tester.tap(find.byTooltip('Back to Home'));
             await tester.pump(const Duration(milliseconds: 400));
           }
           if (path == '/catalog') {
