@@ -251,14 +251,19 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(ActionChip), findsNWidgets(3));
+      expect(
+        find.widgetWithText(OutlinedButton, 'Show all services'),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
       await tester.enterText(find.byType(TextField), 'My unfinished draft');
       api.pending = Completer<void>();
       await tester.ensureVisible(
-        find.widgetWithText(ActionChip, 'Show all services'),
+        find.widgetWithText(OutlinedButton, 'Show all services'),
       );
-      await tester.tap(find.widgetWithText(ActionChip, 'Show all services'));
+      await tester.tap(
+        find.widgetWithText(OutlinedButton, 'Show all services'),
+      );
       await tester.pump();
       expect(api.messages.last, 'Show all services');
       expect(api.sessions.last, 'suggestion-session');
@@ -267,11 +272,10 @@ void main() {
         'My unfinished draft',
       );
       expect(
-        tester
-            .widgetList<ActionChip>(find.byType(ActionChip))
-            .every((chip) => chip.onPressed == null),
-        true,
+        find.widgetWithText(OutlinedButton, 'Show all services'),
+        findsNothing,
       );
+      expect(find.text('Show all services'), findsWidgets);
       api.pending!.complete();
       await tester.pumpAndSettle();
       expect(api.messages.length, 2);

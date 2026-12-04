@@ -19,7 +19,7 @@ import {broadcastReference,displayedEntity} from '../domain/entities.js';
 import {personalizationFor} from './personalization.js';
 import {isExplicitExclusion} from './preference-exclusions.js';
 import {resolveTasteExamples} from './taste-examples.js';
-import {cleanChatBlocks,cleanChatCopy} from '../domain/chat-copy.js';
+import {cleanChatBlocks,cleanChatCopy,usableChatSuggestions} from '../domain/chat-copy.js';
 import type {ChatIntent} from './chat-intent.js';
 import {ChatTvGuide} from './chat-tv-guide.js';
 import {ChatPersonal} from './chat-personal.js';
@@ -260,9 +260,10 @@ export class ChatService {
       const invalid=titleKeys.some(key=>!selected.some(i=>titleKey(i)===key));
       const answeredRead=result.metrics.traces.some(t=>t.status==='ok'&&!['prepare_change','cancel_pending'].includes(t.tool));
       const knowledgeOnly=adapters.extraBlocks.some(b=>b.type==='knowledge')&&result.metrics.traces.every(t=>['current_news','release_calendar'].includes(t.tool));
+      const suggestions = usableChatSuggestions(result.answer.suggestions);
       blocks=[...(!knowledgeOnly&&(!adapters.authoritative.length||answeredRead)&&result.answer.text?[{type:'text' as const,purpose:'answer' as const,content:invalid?'I couldn’t verify the selected titles. Please try that request again.':result.answer.text}]:[]),
         ...(!invalid&&selected.length&&!adapters.authoritative.some(b=>b.type==='library_changes')?[{type:'movie_carousel' as const,items:selected}]:[]),...adapters.extraBlocks,...adapters.authoritative,
-        ...(!adapters.authoritative.length&&!invalid&&result.answer.suggestions.length?[{type:'quick_actions' as const,actions:result.answer.suggestions.filter(s=>!/^(confirm|cancel) changes\b/i.test(s))}]:[])];
+        ...(!adapters.authoritative.length&&!invalid&&suggestions.length?[{type:'quick_actions' as const,actions:suggestions}]:[])];
       // Operational telemetry deliberately excludes text, IDs, tools' arguments,
       // personal data and provider exceptions. No secret-bearing request logs.
       if(getConfig().NODE_ENV!=='test')console.info(JSON.stringify({event:'assistant_turn',...result.metrics}));

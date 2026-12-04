@@ -4,6 +4,7 @@ import '../widgets/nex_dialog.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/theme.dart';
 import '../models/chat_message.dart';
 import '../models/tv_program.dart';
 import '../state/app_controller.dart';
@@ -13,6 +14,7 @@ import '../widgets/nex_notice.dart';
 import '../widgets/chat_library_changes.dart';
 import '../widgets/chat_help.dart';
 import '../widgets/knowledge_answer.dart';
+import '../widgets/assistant_prose.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
   const ChatScreen({super.key, this.active = true});
@@ -122,9 +124,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider);
     final controller = ref.read(appControllerProvider.notifier);
-    final latestAssistant = state.chatMessages.lastIndexWhere(
-      (m) => !m.fromUser,
-    );
     return Scaffold(
       appBar: NexTopBar(
         title: 'Ask Nex',
@@ -227,7 +226,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       return _Message(
                         message: state.chatMessages[index],
                         onPrompt: send,
-                        actionsEnabled: !state.busy && index == latestAssistant,
+                        actionsEnabled:
+                            widget.active &&
+                            !state.busy &&
+                            index == state.chatMessages.length - 1 &&
+                            !state.chatMessages[index].fromUser,
                       );
                     },
                   ),
@@ -329,6 +332,22 @@ class _Message extends StatelessWidget {
   final ChatMessage message;
   final ValueChanged<String> onPrompt;
   final bool actionsEnabled;
+
+  Widget _prose(BuildContext context, String text) {
+    final scheme = Theme.of(context).colorScheme;
+    final style = TextStyle(
+      fontSize: 16,
+      height: 1.5,
+      color: message.fromUser ? scheme.onPrimary : scheme.onSurface,
+    );
+    if (!message.fromUser) return AssistantProse(text, style: style);
+    return NexTheme.accentSelection(
+      foreground: scheme.onPrimary,
+      background: scheme.primary,
+      child: SelectableText(text, style: style),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Align(
     alignment: message.fromUser ? Alignment.centerRight : Alignment.centerLeft,
@@ -356,16 +375,7 @@ class _Message extends StatelessWidget {
                           : Colors.transparent,
                       borderRadius: BorderRadius.circular(19),
                     ),
-                    child: SelectableText(
-                      block.text,
-                      style: TextStyle(
-                        fontSize: 16,
-                        height: 1.5,
-                        color: message.fromUser
-                            ? Theme.of(context).colorScheme.onPrimary
-                            : Theme.of(context).colorScheme.onSurface,
-                      ),
-                    ),
+                    child: _prose(context, block.text),
                   ),
                   ConfirmationChatBlock() => Container(
                     padding: const EdgeInsets.all(15),
@@ -385,14 +395,22 @@ class _Message extends StatelessWidget {
                         ),
                         const SizedBox(width: 9),
                         Flexible(
-                          child: SelectableText(
-                            block.text,
-                            style: TextStyle(
-                              fontSize: 16,
-                              height: 1.5,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onPrimaryContainer,
+                          child: NexTheme.accentSelection(
+                            foreground: Theme.of(context)
+                                .colorScheme
+                                .onPrimaryContainer,
+                            background: Theme.of(context)
+                                .colorScheme
+                                .primaryContainer,
+                            child: SelectableText(
+                              block.text,
+                              style: TextStyle(
+                                fontSize: 16,
+                                height: 1.5,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onPrimaryContainer,
+                              ),
                             ),
                           ),
                         ),
@@ -426,11 +444,8 @@ class _Message extends StatelessWidget {
                     runSpacing: 7,
                     children: block.actions
                         .map(
-                          (action) => ActionChip(
-                            label: Text(
-                              chatActionLabel(action),
-                              softWrap: true,
-                            ),
+                          (action) => _Suggestion(
+                            label: chatActionLabel(action),
                             onPressed: actionsEnabled
                                 ? () => onPrompt(action)
                                 : null,
@@ -445,6 +460,45 @@ class _Message extends StatelessWidget {
       ),
     ),
   );
+}
+
+class _Suggestion extends StatelessWidget {
+  const _Suggestion({required this.label, this.onPressed});
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    const padding = EdgeInsets.symmetric(horizontal: 14, vertical: 10);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final text = Text(label, softWrap: true);
+    if (onPressed != null) {
+      return OutlinedButton(
+        onPressed: onPressed,
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          padding: padding,
+        ),
+        child: text,
+      );
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Padding(
+        padding: padding,
+        child: DefaultTextStyle(
+          style: theme.textTheme.labelLarge!.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+          child: text,
+        ),
+      ),
+    );
+  }
 }
 
 class _ChatTvCard extends StatelessWidget {

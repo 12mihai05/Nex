@@ -278,6 +278,30 @@ it('keeps the exact same transport path for typed text and suggestions and does 
  const chat=new ChatService(users,catalog,ai,epg,{toolAssistant:true});await chat.respond('alice','Hello',session);await chat.respond('alice','Tell me about Moneyball',session);
  expect(route).not.toHaveBeenCalled();expect(ai.assistantStep).toHaveBeenCalledTimes(2);
 });
+it('emits complete user follow-ups for college movies and drops malformed model suggestions without a retry', async () => {
+ vi.spyOn(ai,'mode','get').mockReturnValue('live');
+ const step = vi.spyOn(ai,'assistantStep').mockResolvedValueOnce({
+  output:[], answer:{text:'Try something warm set at college.',cards:[],suggestions:[
+   'Tell me which one you’re leaning toward and I’ll pull …',
+   'Only college movies',
+   'Ceva mai cald',
+  ]}, inputTokens:10,outputTokens:10,
+ }).mockResolvedValueOnce({
+  output:[], answer:{text:'Here are a few choices.',cards:[],suggestions:[
+   'Movies only / Series only',
+   'Something warmer,',
+   'Tell me more\nShow all services',
+  ]}, inputTokens:10,outputTokens:10,
+ });
+ const chat = new ChatService(users,catalog,ai,epg,{toolAssistant:true});
+ const first = await chat.respond('alice','I’m looking for a warm teen movie',session);
+ expect(first.blocks.filter(block => block.type === 'quick_actions')).toEqual([
+  {type:'quick_actions',actions:['Only college movies','Ceva mai cald']},
+ ]);
+ const next = await chat.respond('alice','Only college movies',session);
+ expect(next.blocks.some(block => block.type === 'quick_actions')).toBe(false);
+ expect(step).toHaveBeenCalledTimes(2);
+});
 it('does not let the model render an unverified card or claim its fake recommendation is verified',async()=>{
  vi.spyOn(ai,'mode','get').mockReturnValue('live');vi.spyOn(ai,'assistantStep').mockResolvedValue({output:[],answer:{text:'Watch invented film.',cards:['movie:999999'],suggestions:[]},inputTokens:10,outputTokens:10});
  const out=await new ChatService(users,catalog,ai,epg,{toolAssistant:true}).respond('alice','Choose',session);expect(JSON.stringify(out)).not.toContain('invented film');expect(out.blocks.some(b=>b.type==='movie_carousel')).toBe(false);

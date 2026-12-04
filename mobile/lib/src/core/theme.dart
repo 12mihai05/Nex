@@ -25,6 +25,32 @@ abstract final class NexTheme {
   static ThemeData get dark => _theme(Brightness.dark);
   static ThemeData get light => _theme(Brightness.light);
 
+  static Widget accentSelection({
+    required Color foreground,
+    required Color background,
+    required Widget child,
+  }) {
+    final darkText = foreground.computeLuminance() < .15;
+    return TextSelectionTheme(
+      data: TextSelectionThemeData(
+        selectionColor: darkText
+            ? const Color(0xFFFFD1DC)
+            : background.computeLuminance() < .08
+            ? const Color(0xFF9D3A5A)
+            : const Color(0xFF46071F),
+        cursorColor: foreground,
+        selectionHandleColor: foreground,
+      ),
+      child: Builder(
+        builder: (context) => CupertinoTheme(
+          data: CupertinoTheme.of(context)
+              .copyWith(selectionHandleColor: foreground),
+          child: child,
+        ),
+      ),
+    );
+  }
+
   static ThemeData _theme(Brightness brightness) {
     const background = NexColors.bone;
     const card = NexColors.lightCard;
@@ -65,6 +91,16 @@ abstract final class NexTheme {
       useMaterial3: true,
       brightness: brightness,
       colorScheme: scheme,
+      cupertinoOverrideTheme: NoDefaultCupertinoThemeData(
+        selectionHandleColor: scheme.primary,
+      ),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: scheme.primary,
+        selectionColor: dark
+            ? const Color(0xFF684A68)
+            : const Color(0xFFE194AE),
+        selectionHandleColor: scheme.primary,
+      ),
       scaffoldBackgroundColor: dark ? NexColors.ink : background,
       fontFamily: 'sans-serif',
       iconTheme: dark ? null : IconThemeData(color: scheme.onSurfaceVariant),
