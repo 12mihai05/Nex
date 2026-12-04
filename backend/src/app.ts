@@ -26,6 +26,7 @@ import {homeWindow,compactHomeRows} from './services/home-delivery.js';
 import { pickTitle } from "./services/pick.js";
 import { personalizationFor } from './services/personalization.js';
 import { catalogFilterSchema, filteredCatalog } from "./services/filtered-catalog.js";
+import {LibraryService,libraryQuery} from './services/library.js';
 import { createEpgProvider } from "./services/epg/provider.js";
 import { getDatabase } from "./db/client.js";
 import {calendarDay} from './domain/releases.js';
@@ -40,6 +41,7 @@ const app = new Hono<Env>();
 const config = getConfig();
 const users = new UserRepository();
 const catalog = createTmdbRepository();
+const library = new LibraryService(catalog);
 const ai = new AiService();
 const epg = new EpgService();
 const releases = new ReleaseTracking(catalog);
@@ -416,6 +418,13 @@ app.delete("/api/me/taste", async (c) => { await users.clearTaste(c.get("authSes
 app.delete('/api/me/taste/entry',async c=>{
   const {dimension,key}=z.object({dimension:z.string().min(1).max(80),key:z.string().min(1).max(300)}).parse(c.req.query());
   await users.removeTaste(c.get('authSession').user.id,dimension,key);return c.body(null,204);
+});
+app.get('/api/me/library',async c=>{
+  const filters=libraryQuery.parse(c.req.query());
+  const userId=c.get('authSession').user.id;
+  const {profile,services}=await users.getSettings(userId);
+  const {items,...meta}=await library.page(userId,profile.country,services.map(service=>service.providerId),filters);
+  return c.json({data:{items,...meta}});
 });
 app.get("/api/me/watchlist", async (c) => c.json({ data: await users.listWatchlist(c.get("authSession").user.id) }));
 app.post("/api/me/watchlist", async (c) => { const body = titleActionSchema.parse(await c.req.json()); const userId=c.get("authSession").user.id; const {profile}=await users.getSettings(userId); const item=await catalog.getTitle(body.mediaType,body.tmdbId,profile.country); if (!item) throw new HTTPException(404); await users.addWatchlist(userId,item); await users.learnFromTitle(userId,item,"watchlist"); return c.json({ data: { saved: true } }, 201); });

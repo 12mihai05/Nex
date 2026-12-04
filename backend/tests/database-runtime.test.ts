@@ -139,6 +139,19 @@ it("renews a signed device session and invalidates it on logout", () => {
     assert.ok(Math.abs(Date.now() - Date.parse(guideData.serverNow)) < 30_000);
     assert.ok(Date.parse(guideData.serverNow) - Date.parse(guideData.start) < 30*60_000);
     assert.equal(guideData.coverageEnd, null);
+    const addToLibrary = await app.request("http://localhost:8787/api/me/watchlist", {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ mediaType: "movie", tmdbId: 329865, title:"Arrival" })
+    });
+    assert.equal(addToLibrary.status, 201);
+    const library = await app.request("http://localhost:8787/api/me/library?shelf=watchlist&q=Arrival", {headers});
+    assert.equal(library.status, 200);
+    const {data:libraryData} = await library.json();
+    assert.deepEqual(libraryData.items.map(item => item.id), [329865]);
+    assert.equal(libraryData.total, 1);
+    assert.equal(libraryData.hasMore, false);
+    assert.equal((await app.request("http://localhost:8787/api/me/watchlist/movie/329865", {method:"DELETE",headers})).status, 204);
     assert.equal((await app.request("http://localhost:8787/api/discovery?batch=0", {headers})).status, 200);
     assert.equal((await app.request("http://localhost:8787/api/discovery?batch=6", {headers})).status, 400);
     assert.equal((await app.request("http://localhost:8787/api/discovery?watchStatus=unknown", {headers})).status, 400);
