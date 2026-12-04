@@ -250,7 +250,7 @@ void main() {
         await tester.pump();
         if (find.byTooltip('Favourite channel').evaluate().isNotEmpty) break;
       }
-      expect(find.text('TV guide'), findsOneWidget);
+      expect(find.text('Find a channel'), findsOneWidget);
       expect(find.byTooltip('Favourite channel'), findsWidgets);
       expect(tester.takeException(), isNull);
       await tester.runAsync(() async {

@@ -2,12 +2,10 @@ import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
 
 import '../screens/title_loader.dart';
-import '../screens/tv_screen.dart';
 import '../models/content.dart';
 import '../models/people.dart';
 import '../screens/person_filmography_screen.dart';
 import '../screens/auth_screen.dart';
-import '../screens/chat_screen.dart';
 import '../screens/home_shell.dart';
 import '../screens/library_screen.dart';
 import '../screens/onboarding_screen.dart';
@@ -22,8 +20,14 @@ final router = GoRouter(
   routes: [
     GoRoute(path: '/', builder: (_, _) => const AuthScreen()),
     GoRoute(path: '/onboarding', builder: (_, _) => const OnboardingScreen()),
-    GoRoute(path: '/home', builder: (_, _) => const HomeShell()),
-    GoRoute(path: '/chat', builder: (_, _) => const ChatScreen()),
+    GoRoute(
+      path: '/home',
+      builder: (_, state) => HomeShell(
+        openTv: state.uri.queryParameters['tv'] == '1',
+        openChat: state.uri.queryParameters['chat'] == '1',
+      ),
+    ),
+    GoRoute(path: '/chat', redirect: (_, _) => '/home?chat=1'),
     GoRoute(path: '/search', builder: (_, _) => const SearchScreen()),
     GoRoute(
       path: '/person/:id',
@@ -38,10 +42,7 @@ final router = GoRouter(
       },
     ),
     GoRoute(path: '/catalog', redirect: (_, _) => '/home'),
-    GoRoute(
-      path: '/channels',
-      builder: (_, _) => const TvScreen(initialGuide: true),
-    ),
+    GoRoute(path: '/channels', redirect: (_, _) => '/home?tv=1'),
     GoRoute(path: '/profile', builder: (_, _) => const ProfileScreen()),
     GoRoute(
       path: '/notifications',

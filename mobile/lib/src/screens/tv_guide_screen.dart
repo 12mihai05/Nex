@@ -35,8 +35,15 @@ List<DateTime> publishedGuideDays(DateTime now, DateTime? coverageEnd) {
 }
 
 class TvGuideScreen extends ConsumerStatefulWidget {
-  const TvGuideScreen({super.key, this.active = true});
+  const TvGuideScreen({
+    super.key,
+    this.active = true,
+    this.showHeader = true,
+    this.bottomClearance = 0,
+  });
   final bool active;
+  final bool showHeader;
+  final double bottomClearance;
   @override
   ConsumerState<TvGuideScreen> createState() => _TvGuideScreenState();
 }
@@ -67,6 +74,7 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
   String visibleKey = '';
   String? error;
   bool loading = false, hasMore = false, favorites = false;
+  bool reloadWhenActive = false;
   int generation = 0;
   Timer? debounce, clock, preparationPoll;
   String preparation = 'ready';
@@ -89,12 +97,16 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
   );
 
   void refreshClock() {
-    if (!mounted || !widget.active) return;
-    load(
-      force: true,
-      jumpNow: now.difference(start) >= const Duration(hours: 23),
-    );
+    if (!mounted) return;
+    if (!widget.active) {
+      reloadWhenActive = true;
+      return;
+    }
+    load(force: true, jumpNow: _timelineNeedsReanchor);
   }
+
+  bool get _timelineNeedsReanchor =>
+      now.difference(start) >= const Duration(hours: 23);
 
   @override
   void initState() {
@@ -113,15 +125,45 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && widget.active) load();
     });
+    if (widget.active) _startClock();
+  }
+
+  void _startClock() {
     clock = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted && widget.active) setState(() {});
     });
   }
 
+  String _scopeFor(AppState state) =>
+      '${state.country}:${state.authenticated}:${state.demoMode}';
+
   @override
   void didUpdateWidget(TvGuideScreen old) {
     super.didUpdateWidget(old);
-    if (widget.active && !old.active) refreshClock();
+    if (widget.active && !old.active) {
+      _startClock();
+      if (reloadWhenActive ||
+          _timelineNeedsReanchor ||
+          scope != _scopeFor(ref.read(appControllerProvider))) {
+        reloadWhenActive = false;
+        refreshClock();
+      } else {
+        scheduleWindow();
+      }
+    }
+    if (!widget.active && old.active) {
+      reloadWhenActive =
+          reloadWhenActive ||
+          loading ||
+          (debounce?.isActive ?? false) ||
+          preparation != 'ready';
+      generation++;
+      loading = false;
+      clock?.cancel();
+      debounce?.cancel();
+      windowDebounce?.cancel();
+      preparationPoll?.cancel();
+    }
   }
 
   @override
@@ -144,10 +186,9 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
     bool force = false,
     bool jumpNow = false,
   }) async {
-    if (next && loading) return;
+    if (!widget.active || (next && loading)) return;
     final ticket = ++generation, state = ref.read(appControllerProvider);
-    final nextScope =
-        '${state.country}:${state.authenticated}:${state.demoMode}';
+    final nextScope = _scopeFor(state);
     if (scope != nextScope) {
       scope = nextScope;
       cache.clear();
@@ -308,6 +349,7 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
   }
 
   void scheduleWindow() {
+    if (!widget.active) return;
     windowDebounce?.cancel();
     windowDebounce = Timer(
       const Duration(milliseconds: 120),
@@ -657,19 +699,20 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
   Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider),
         overrides = ref.watch(channelOverridesProvider);
-    final currentScope =
-        '${state.country}:${state.authenticated}:${state.demoMode}';
-    if (scope.isNotEmpty && scope != currentScope) {
+    final currentScope = _scopeFor(state);
+    if (widget.active && scope.isNotEmpty && scope != currentScope) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && scope != currentScope) load();
       });
     }
     return Scaffold(
-      appBar: const NexTopBar(
-        title: 'TV guide',
-        showSearch: false,
-        showNotifications: true,
-      ),
+      appBar: widget.showHeader
+          ? const NexTopBar(
+              title: 'TV guide',
+              showSearch: false,
+              showNotifications: true,
+            )
+          : null,
       body: SafeArea(
         child: Column(
           children: [
@@ -681,16 +724,13 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
                 onChanged: (v) {
                   debounce?.cancel();
                   generation++;
-                  if (v.isEmpty) {
-                    query = '';
+                  query = v.trim();
+                  if (query.isEmpty) {
                     load();
                     return;
                   }
                   setState(() {});
-                  debounce = Timer(const Duration(milliseconds: 300), () {
-                    query = v.trim();
-                    load();
-                  });
+                  debounce = Timer(const Duration(milliseconds: 300), load);
                 },
               ),
             ),
@@ -825,6 +865,7 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
                   },
                   child: ListView.builder(
                     controller: vertical,
+                    padding: EdgeInsets.only(bottom: widget.bottomClearance),
                     itemExtent: rowHeight,
                     itemCount:
                         channels.length +

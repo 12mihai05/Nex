@@ -10,23 +10,31 @@ class NexTopBar extends StatelessWidget implements PreferredSizeWidget {
     this.extraActions = const [],
     this.showSearch = true,
     this.showNotifications = false,
+    this.showProfile = true,
+    this.showMark = true,
+    this.automaticallyImplyLeading = true,
+    this.bottom,
   });
   final String title;
   final List<Widget> extraActions;
   final bool showSearch;
   final bool showNotifications;
+  final bool showProfile, showMark, automaticallyImplyLeading;
+  final PreferredSizeWidget? bottom;
   @override
-  Size get preferredSize => const Size.fromHeight(64);
+  Size get preferredSize =>
+      Size.fromHeight(64 + (bottom?.preferredSize.height ?? 0));
   @override
   Widget build(BuildContext context) => AppBar(
+    toolbarHeight: bottom == null ? null : 64,
+    automaticallyImplyLeading: automaticallyImplyLeading,
     titleSpacing: 20,
     backgroundColor: Colors.transparent,
     scrolledUnderElevation: 0,
     title: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const NexMark(size: 32),
-        const SizedBox(width: 8),
+        if (showMark) ...[const NexMark(size: 32), const SizedBox(width: 8)],
         Flexible(
           child: Text(
             title,
@@ -55,15 +63,17 @@ class NexTopBar extends StatelessWidget implements PreferredSizeWidget {
           onPressed: () => context.push('/search'),
           icon: const Icon(Icons.search_rounded),
         ),
-      IconButton(
-        tooltip: 'Profile',
-        onPressed: () => context.push('/profile'),
-        icon: const CircleAvatar(
-          radius: 17,
-          child: Icon(Icons.person_outline, size: 20),
+      if (showProfile)
+        IconButton(
+          tooltip: 'Profile',
+          onPressed: () => context.push('/profile'),
+          icon: const CircleAvatar(
+            radius: 17,
+            child: Icon(Icons.person_outline, size: 20),
+          ),
         ),
-      ),
       const SizedBox(width: 10),
     ],
+    bottom: bottom,
   );
 }

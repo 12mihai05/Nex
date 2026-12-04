@@ -18,7 +18,13 @@ import '../data/api_client.dart';
 import 'upcoming_movies.dart';
 
 class BrowseScreen extends ConsumerStatefulWidget {
-  const BrowseScreen({super.key});
+  const BrowseScreen({
+    super.key,
+    this.showHeader = true,
+    this.bottomClearance = 0,
+  });
+  final bool showHeader;
+  final double bottomClearance;
   @override
   ConsumerState<BrowseScreen> createState() => _BrowseScreenState();
 }
@@ -319,15 +325,16 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
         : controller.browseHero;
     if (upcoming) {
       return Scaffold(
-        appBar: const NexTopBar(),
+        appBar: widget.showHeader ? const NexTopBar() : null,
         body: UpcomingMovies(
           key: ValueKey(state.country),
+          bottomClearance: widget.bottomClearance,
           onClose: () => setState(() => upcoming = false),
         ),
       );
     }
     return Scaffold(
-      appBar: const NexTopBar(),
+      appBar: widget.showHeader ? const NexTopBar() : null,
       body: RefreshIndicator(
         onRefresh: () => _confirmRefresh(context, ref),
         child: NotificationListener<ScrollNotification>(
@@ -504,7 +511,9 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
                     ],
                   ),
                 ),
-              const SliverToBoxAdapter(child: SizedBox(height: 20)),
+              SliverToBoxAdapter(
+                child: SizedBox(height: 20 + widget.bottomClearance),
+              ),
             ],
           ),
         ),
@@ -896,13 +905,15 @@ class _Hero extends StatelessWidget {
                   const SizedBox(height: 18),
                   Row(
                     children: [
-                      FilledButton.icon(
-                        onPressed: () => context.push(
-                          '/title/${item.mediaType.name}/${item.id}',
-                          extra: item,
+                      Flexible(
+                        child: FilledButton.icon(
+                          onPressed: () => context.push(
+                            '/title/${item.mediaType.name}/${item.id}',
+                            extra: item,
+                          ),
+                          icon: const Icon(Icons.play_arrow_rounded),
+                          label: const Text('See why'),
                         ),
-                        icon: const Icon(Icons.play_arrow_rounded),
-                        label: const Text('See why'),
                       ),
                       const SizedBox(width: 10),
                       IconButton.filledTonal(

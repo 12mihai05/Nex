@@ -1,11 +1,24 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nex/src/app.dart';
+import 'package:nex/src/core/router.dart';
 import 'package:nex/src/screens/home_shell.dart';
 import 'package:nex/src/screens/browse_screen.dart';
+import 'package:nex/src/screens/chat_screen.dart';
+import 'package:nex/src/screens/tv_guide_screen.dart';
+import 'package:nex/src/services/notification_service.dart';
 import 'package:nex/src/state/app_controller.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'chat_actions_test.dart' show ChatActionsApi, command;
 import 'library_restore_test.dart' show OfflineCatalogApi;
+import '../integration_test/home_navigation_test.dart'
+    show verifyHomeNavigation;
 
 class FailedHomeApi extends OfflineCatalogApi {
   int fallbackCalls = 0;
@@ -22,59 +35,231 @@ class FailedHomeApi extends OfflineCatalogApi {
   }
 }
 
+class NavigationApi extends ChatActionsApi {
+  final pending = Completer<void>();
+  int guideCalls = 0;
+  bool signedIn = true;
+
+  @override
+  Future<bool> hasStoredSession() async => signedIn;
+
+  @override
+  Future<void> signOut() async => signedIn = false;
+
+  @override
+  Future<Map<String, dynamic>> object(String path) async {
+    if (path.startsWith('/api/me/notifications')) {
+      return {'items': [], 'hasMore': false};
+    }
+    if (path.startsWith('/api/tv/guide')) {
+      guideCalls++;
+      return {
+        'channels': <Map<String, dynamic>>[],
+        'preparation': {'state': 'preparing'},
+      };
+    }
+    return super.object(path);
+  }
+
+  @override
+  Future<Map<String, dynamic>> chat(
+    String message, {
+    String? sessionId,
+    void Function(String)? onProgress,
+  }) async {
+    if (message != command) await pending.future;
+    return super.chat(message, sessionId: sessionId, onProgress: onProgress);
+  }
+}
+
 void main() {
   testWidgets(
-    'system back returns TV and Chat to Streaming; overlays close first',
+    'router retains Chat below a title and resolves entry links',
+    verifyHomeNavigation,
+  );
+  testWidgets(
+    'closing the panel preserves pending Chat and suspends the guide',
     (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      AndroidFlutterLocalNotificationsPlugin.registerWith();
+      const channel = MethodChannel(
+        'dexterous.com/flutter/local_notifications',
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => call.method == 'initialize' ? true : null,
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final api = NavigationApi();
+      final container = ProviderContainer(
+        overrides: [nexApiClientProvider.overrideWithValue(api)],
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(appControllerProvider.notifier);
+      await controller.restoreSession();
+      router.go('/home');
+      await tester.pumpWidget(
+        UncontrolledProviderScope(container: container, child: const NexApp()),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      final tapNotification = NotificationService.instance.onReleaseTap;
+      expect(tapNotification, isNotNull);
+      await tester.tap(find.text('TV'));
+      await tester.pump();
+      expect(api.guideCalls, 1);
+      await tester.tap(find.byTooltip('Open Chat'));
+      await tester.pump(const Duration(milliseconds: 400));
+      final composer = find.descendant(
+        of: find.byType(ChatScreen),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(composer, 'Still writing');
+      final response = controller.sendChat('Add two titles to Want to see');
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 12));
+      expect(api.guideCalls, 1);
+      expect(container.read(appControllerProvider).busy, isTrue);
+      expect(NotificationService.instance.onReleaseTap, same(tapNotification));
+
+      await tester.tap(find.byTooltip('Close Chat'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.byTooltip('Open Chat'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        tester.widget<TextField>(composer).controller!.text,
+        'Still writing',
+      );
+      api.pending.complete();
+      await response;
+      await tester.pumpAndSettle();
+      final confirm = find.widgetWithText(OutlinedButton, 'Confirm changes');
+      await tester.ensureVisible(confirm);
+      expect(confirm, findsOneWidget);
+
+      tapNotification!('/notifications');
+      await tester.pumpAndSettle();
+      expect(find.text('Notifications'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(confirm, findsOneWidget);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(api.messages.last, command);
+      expect(api.sessions.last, 'test-session');
+
+      await tester.tap(find.byTooltip('Close Chat'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Streaming'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Profile'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Settings'));
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('Sign out'), 300);
+      await tester.tap(find.text('Sign out'));
+      await tester.pumpAndSettle();
+      expect(NotificationService.instance.onReleaseTap, isNull);
+      expect(router.routeInformationProvider.value.uri.path, '/');
+
+      controller.enterDemo();
+      router.go('/home');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Open Chat'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(composer).controller!.text, isEmpty);
+      expect(container.read(appControllerProvider).chatMessages, isEmpty);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets(
+    'Back closes overlays then Chat then TV; reopening Chat restores the draft',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       final container = ProviderContainer();
       addTearDown(container.dispose);
       container.read(appControllerProvider.notifier).enterDemo();
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: const MaterialApp(home: HomeShell()),
+          child: MaterialApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: const TextScaler.linear(1.4),
+                disableAnimations: true,
+              ),
+              child: child!,
+            ),
+            home: const HomeShell(),
+          ),
         ),
       );
       await tester.pumpAndSettle();
-      for (final tab in ['TV', 'Chat']) {
-        await tester.tap(find.text(tab).last);
-        await tester.pumpAndSettle();
-        expect(
-          tester
-              .widget<NavigationBar>(find.byType(NavigationBar))
-              .selectedIndex,
-          isNot(0),
-        );
-        final context = tester.element(find.byType(NavigationBar));
-        showDialog<void>(
-          context: context,
-          builder: (_) => const AlertDialog(title: Text('Overlay')),
-        );
-        await tester.pumpAndSettle();
-        await tester.binding.handlePopRoute();
-        await tester.pumpAndSettle();
-        expect(find.text('Overlay'), findsNothing);
-        expect(
-          tester
-              .widget<NavigationBar>(find.byType(NavigationBar))
-              .selectedIndex,
-          isNot(0),
-        );
-        await tester.binding.handlePopRoute();
-        await tester.pumpAndSettle();
-        expect(
-          tester
-              .widget<NavigationBar>(find.byType(NavigationBar))
-              .selectedIndex,
-          0,
-        );
-        expect(
-          tester
-              .widget<PopScope<Object?>>(find.byType(PopScope<Object?>))
-              .canPop,
-          isTrue,
-        );
-      }
+      final navigation = find.byType(SegmentedButton<bool>);
+      expect(find.byType(NavigationBar), findsNothing);
+      expect(tester.widget<SegmentedButton<bool>>(navigation).selected, {
+        false,
+      });
+      await tester.tap(find.text('TV'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TvGuideScreen>(find.byType(TvGuideScreen)).active,
+        isTrue,
+      );
+      await tester.tap(find.byTooltip('Open Chat'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TvGuideScreen>(find.byType(TvGuideScreen)).active,
+        isFalse,
+      );
+      final composer = find.descendant(
+        of: find.byType(ChatScreen),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(composer, 'My unfinished message');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 250);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Collapse Chat'), findsOneWidget);
+      expect(find.byTooltip('Close Chat').hitTestable(), findsOneWidget);
+      tester.view.resetViewInsets();
+      FocusManager.instance.primaryFocus?.unfocus();
+      showDialog<void>(
+        context: tester.element(find.byType(ChatScreen)),
+        builder: (_) => const AlertDialog(title: Text('Overlay')),
+      );
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Overlay'), findsNothing);
+      expect(composer, findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(composer, findsNothing);
+      expect(
+        tester.widget<TvGuideScreen>(find.byType(TvGuideScreen)).active,
+        isTrue,
+      );
+      expect(tester.widget<SegmentedButton<bool>>(navigation).selected, {true});
+      await tester.tap(find.byTooltip('Open Chat'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(composer).controller!.text,
+        'My unfinished message',
+      );
+      await tester.tap(find.byTooltip('Close Chat'));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.widget<SegmentedButton<bool>>(navigation).selected, {
+        false,
+      });
+      expect(find.byType(BrowseScreen), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );
