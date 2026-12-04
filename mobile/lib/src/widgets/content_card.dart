@@ -8,7 +8,7 @@ import '../models/content.dart';
 import '../core/theme.dart';
 import 'artwork.dart';
 
-import 'package:intl/intl.dart';
+import '../core/date_labels.dart';
 
 class ContentCard extends ConsumerWidget {
   const ContentCard({
@@ -132,12 +132,12 @@ class ContentCard extends ConsumerWidget {
                   ),
                 ),
               ],
-              if (DateTime.tryParse(item.releaseDate ?? '')
-                  case final DateTime date when item.releaseCountry != null)
+              if (calendarDateLabel(item.releaseDate, shortMonth: true)
+                  case final String date when item.releaseCountry != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(
-                    '${item.cinemaDateKind == 'reissue' ? 'Cinema run' : 'Cinema'} · ${DateFormat.yMMMd().format(date)}',
+                    '${item.cinemaDateKind == 'reissue' ? 'Cinema run' : 'Cinema'} · $date',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(

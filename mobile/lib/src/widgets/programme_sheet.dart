@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 
+import '../core/date_labels.dart';
 import '../models/tv_program.dart';
 import '../state/app_controller.dart';
 import 'reminder_sheet.dart';
@@ -77,7 +77,7 @@ class _ProgrammeSheetState extends ConsumerState<ProgrammeSheet> {
                             Text(
                               [
                                 p.channel,
-                                '${DateFormat.MMMd().add_Hm().format(p.startsAt)} – ${DateFormat.Hm().format(p.endsAt)}',
+                                '${localDateTimeLabel(p.startsAt)} – ${localTimeLabel(p.endsAt)}',
                                 ?p.durationLabel,
                               ].join(' · '),
                             ),

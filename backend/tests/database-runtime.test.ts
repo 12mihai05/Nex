@@ -90,7 +90,11 @@ it("shows an authenticated movie alert until the inbox event is delivered", () =
     assert.equal((await follow()).status, 409);
     const inbox = await request("/api/me/notifications");
     assert.equal(inbox.status, 200);
-    assert.equal((await inbox.json()).data.items.length, 1);
+    const items = (await inbox.json()).data.items;
+    assert.equal(items.length, 1);
+    const formattedDate = new Intl.DateTimeFormat("en-GB", { day:"numeric",month:"long",year:"numeric",timeZone:"UTC" }).format(new Date(date + "T00:00:00Z"));
+    assert.equal(items[0].body, "In cinemas in Romania from " + formattedDate + ".");
+    assert.equal(items[0].release.date, date);
     await closeDatabase();
   `, ":memory:");
   expect(result.status, "Authenticated release alert subprocess failed").toBe(0);

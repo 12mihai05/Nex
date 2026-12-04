@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {getDatabase,type NexDatabase} from '../db/client.js';
 import {releaseSettings,releaseSubscriptions as subscriptions,releaseNotifications as notifications,profiles} from '../db/schema.js';
 import {calendarDay,type Release,type ReleaseInfo} from '../domain/releases.js';
+import {newReleaseNotice,savedReleaseNotice} from '../domain/release-notices.js';
 import type {TmdbRepository} from '../repositories/tmdb-repository.js';
 import type {MediaType} from '../domain/types.js';
 
@@ -87,7 +88,7 @@ export class ReleaseTracking {
   }
   async inbox(userId:string,country:string,offset=0,pending=false){
     const rows=await this.db.select().from(notifications).where(and(eq(notifications.userId,userId),eq(notifications.country,country),pending?and(isNull(notifications.popupAt),isNull(notifications.readAt)):undefined)).orderBy(desc(notifications.createdAt),desc(notifications.id)).limit(31).offset(offset);
-    return {items:rows.slice(0,30),hasMore:rows.length>30};
+    return {items:rows.slice(0,30).map(row=>({...row,...savedReleaseNotice(row)})),hasMore:rows.length>30};
   }
   async acknowledge(userId:string,ids:string[],kind:'read'|'popup'){
     if(!ids.length)return;
@@ -126,7 +127,7 @@ export class ReleaseTracking {
         const due=eligibleReleases(info,s.kind,[...seen],today);
         const events=s.kind==='digital'?due.slice(0,1):due;
         const inserts=events.map(event=>{
-          const body=event.kind==='season'?`Season ${event.season} premiered on ${event.date}.`:event.reissue?`Back in cinemas in ${s.country} from ${event.date}.`:`${event.kind==='cinema'?'Cinema':'Digital'} release in ${s.country}: ${event.date}.`;
+          const {body}=newReleaseNotice(event,s.country);
           delivered.push(event.key);
           seen.add(event.key);
           return this.db.insert(notifications).select(sql`

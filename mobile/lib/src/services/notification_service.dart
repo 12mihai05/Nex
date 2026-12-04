@@ -2,7 +2,8 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter/foundation.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
-import 'package:intl/intl.dart';
+
+import '../core/date_labels.dart';
 
 class NotificationService {
   NotificationService();
@@ -163,7 +164,7 @@ class NotificationService {
     DateTime startsAt,
     int offsetMinutes,
   ) =>
-      '${channelName ?? "TV reminder"} · ${DateFormat.Hm().format(startsAt.toLocal())} · ${offsetMinutes == 0 ? "Starting now" : "In $offsetMinutes min"}';
+      '${channelName ?? "TV reminder"} · ${localTimeLabel(startsAt)} · ${offsetMinutes == 0 ? "Starting now" : "In $offsetMinutes min"}';
   Future<void> cancel(int id) async {
     if (_supported && await initialize()) await _plugin.cancel(id: id);
   }
