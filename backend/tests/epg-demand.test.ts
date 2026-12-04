@@ -25,7 +25,7 @@ it('only selects countries with accounts, not every enabled country',async()=>{
   await account('ro','RO');expect(await demand.countries()).toEqual(['RO']);
   await account('it','IT');expect(new Set(await demand.countries())).toEqual(new Set(['RO','IT']));
 });
-it('bases coverage on multiple channels, distinguishes a failed sync, and includes broadcasts crossing the window start',async()=>{
+it('keeps dates from one longer schedule, distinguishes a failed sync, and includes broadcasts crossing the window start',async()=>{
   const start=new Date('2030-12-05T00:00:00Z');
   const end=new Date(+start+6*3600000);
   const service=new EpgService(db,undefined,new FixtureTmdbRepository());
@@ -50,9 +50,12 @@ it('bases coverage on multiple channels, distinguishes a failed sync, and includ
   const ro=await guide('RO');
   expect(ro.channels.flatMap(channel=>channel.programs.map(program=>program.title))).toEqual(Array(3).fill('Late broadcast'));
   expect(ro).toMatchObject({
-    coverageEnd:'2030-12-07T12:00:00.000Z',
-    coverage:{lastProgrammeEnd:'2030-12-15T00:00:00.000Z',channelsWithListings:3,syncStale:true},
+    coverageEnd:'2030-12-15T00:00:00.000Z',
+    coverage:{channelsWithListings:3,syncStale:true},
   });
+  const later=await service.guide('test','RO',new Date('2030-12-14T20:00:00Z'),new Date('2030-12-15T02:00:00Z'),'',0,false,{},['ro-outlier'],start);
+  expect(later.channels.flatMap(channel=>channel.programs.map(program=>program.title))).toEqual(['Final broadcast']);
+  expect(later).not.toHaveProperty('coverage');
   expect(await guide('GB')).toMatchObject({
     coverageEnd:'2030-12-09T00:00:00.000Z',coverage:{channelsWithListings:1,syncStale:false},
   });

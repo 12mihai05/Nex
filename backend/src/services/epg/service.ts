@@ -44,7 +44,7 @@ export class EpgService {
       .orderBy(epgPrograms.channelId,epgPrograms.startAt,epgPrograms.id):[];
     const grouped=new Map<string,typeof programs>();
     for(const p of programs){const group=grouped.get(p.channelId)??[];group.push(p);grouped.set(p.channelId,group);}
-    const coverage=channelIds?undefined:await this.guideCoverage(country,now);
+    const coverage=channelIds||offset>0?undefined:await this.guideCoverage(country,now);
     return {
       channels:selected.map(c=>({...c,programs:(grouped.get(c.id)??[]).map(p=>({...p,channel:{id:c.id,name:c.name},favorite:c.favorite}))})),
       hasMore:page.length>20,start:start.toISOString(),end:end.toISOString(),
@@ -54,26 +54,25 @@ export class EpgService {
 
   private async guideCoverage(country:string,now:Date){
     const sourceId=`iptv-org:${country}`;
-    const [ends,latest,successful]=await Promise.all([
-      this.db.select({end:sql<number>`max(${epgPrograms.endAt})`.mapWith(Number)}).from(channels)
+    const [coverage,latest,successful]=await Promise.all([
+      this.db.select({
+        end:sql<number|null>`max(${epgPrograms.endAt})`,
+        channelsWithListings:sql<number>`count(distinct ${channels.id})`.mapWith(Number),
+      }).from(channels)
         .innerJoin(epgPrograms,eq(channels.id,epgPrograms.channelId))
-        .where(and(eq(channels.country,country),eq(channels.active,true),gt(epgPrograms.endAt,now)))
-        .groupBy(channels.id).orderBy(sql`max(${epgPrograms.endAt}) desc`),
+        .where(and(eq(channels.country,country),eq(channels.active,true),gt(epgPrograms.endAt,now))),
       this.db.select({status:epgSyncRuns.status}).from(epgSyncRuns).where(eq(epgSyncRuns.sourceId,sourceId))
         .orderBy(desc(epgSyncRuns.startedAt)).limit(1),
       this.db.select({finishedAt:epgSyncRuns.finishedAt}).from(epgSyncRuns)
         .where(and(eq(epgSyncRuns.sourceId,sourceId),eq(epgSyncRuns.status,'success')))
         .orderBy(desc(epgSyncRuns.startedAt)).limit(1),
     ]);
-    // Keep an outlying channel from opening days with nearly empty listings.
-    // A guide with just one listed channel can still show that channel's days.
-    const needed=ends.length===1?1:Math.max(2,Math.ceil(ends.length*.1));
-    const iso=(end:number|undefined)=>end===undefined?null:new Date(end).toISOString();
+    const end=coverage[0]?.end;
     const lastSuccess=successful[0]?.finishedAt;
     return {
-      coverageEnd:iso(ends[needed-1]?.end),
+      coverageEnd:end==null?null:new Date(Number(end)).toISOString(),
       coverage:{
-        lastProgrammeEnd:iso(ends[0]?.end),channelsWithListings:ends.length,
+        channelsWithListings:coverage[0]?.channelsWithListings??0,
         lastSuccessfulSyncAt:lastSuccess?.toISOString()??null,
         syncStale:latest[0]?.status==='failed'||Boolean(lastSuccess&&+now-+lastSuccess>30*3600000),
       },

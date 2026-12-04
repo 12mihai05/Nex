@@ -273,9 +273,11 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
         preparationPoll?.cancel();
         if (preparation == 'ready') preparationStarted = null;
       }
-      coverageEnd = DateTime.tryParse(data['coverageEnd'] as String? ?? '')
-          ?.toLocal();
-      syncStale = (data['coverage'] as Map?)?['syncStale'] == true;
+      if (data.containsKey('coverageEnd')) {
+        coverageEnd = DateTime.tryParse(data['coverageEnd'] as String? ?? '')
+            ?.toLocal();
+        syncStale = (data['coverage'] as Map?)?['syncStale'] == true;
+      }
       // Never mutate the cached initial window while merging/evicting later ones.
       final incoming = (data['channels'] as List)
           .map((c) => Map<String, dynamic>.from(c as Map))
@@ -756,7 +758,7 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
                 child: Text(
                   syncStale
                       ? 'The guide is waiting for an update. Some listings may be missing.'
-                      : 'Listings available through ${DateFormat.MMMd().add_Hm().format(coverageEnd!)}.',
+                      : 'Listings through ${DateFormat.MMMd().add_Hm().format(coverageEnd!)}. Coverage varies by channel.',
                   style: Theme.of(context).textTheme.labelSmall,
                 ),
               ),
