@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -731,9 +732,17 @@ class AppController extends Notifier<AppState> {
       return true;
     } catch (error) {
       if (ref.mounted) {
+        final expiredSignIn =
+            !create &&
+            _pendingAuth != null &&
+            error is DioException &&
+            error.response?.statusCode == 401;
+        if (expiredSignIn) _pendingAuth = null;
         state = state.copyWith(
           busy: false,
-          error: _pendingAuth != null
+          error: expiredSignIn
+              ? 'Your session expired. Please sign in again.'
+              : _pendingAuth != null
               ? 'Your account is signed in, but its profile could not load. Please try again.'
               : readableApiError(error),
         );
