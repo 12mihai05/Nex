@@ -26,7 +26,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.byType(SelectableText), findsAtLeastNWidgets(2));
+    expect(find.byType(SelectionArea), findsWidgets);
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets('title synopsis exposes native selection and Copy', (
