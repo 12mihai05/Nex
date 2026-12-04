@@ -11,6 +11,7 @@ import { z, ZodError } from "zod";
 import { auth, type AuthSession } from "./auth.js";
 import { getConfig } from "./config.js";
 import { createTmdbRepository } from "./repositories/tmdb-repository.js";
+import { filmographyQuerySchema, personId } from "./domain/people.js";
 import { UserRepository } from "./repositories/user-repository.js";
 import { AiService } from "./services/ai.js";
 import {TasteSummary} from './services/taste-summary.js';
@@ -89,6 +90,7 @@ const requireAuth = createMiddleware<Env>(async (c, next) => {
 });
 
 app.use("/api/search", requireAuth);
+app.use("/api/people/*", requireAuth);
 app.use("/api/title/*", requireAuth);
 app.use("/api/providers", requireAuth);
 app.use("/api/tv/*", requireAuth);
@@ -178,6 +180,27 @@ app.get("/api/search", async (c) => {
     : await catalog.search({ query: intent.query, region: state.country, page });
   const ownedResults = results.map(item=>({...item,availability:item.availability.map(a=>({...a,owned:state.ownedProviderIds.includes(a.providerId)}))}));
   return c.json({ data: ownedResults, meta: { intent: intent.intent, availabilityScope: intent.availabilityScope, page, source: catalog.mode } });
+});
+
+app.get("/api/people/search", async c => {
+  const {q, page} = z.object({
+    q: z.string().trim().min(2).max(120),
+    page: z.coerce.number().int().min(1).max(500).default(1),
+  }).parse(c.req.query());
+  const result = await catalog.searchPeople?.(q, page);
+  return c.json({data: result?.people ?? [], meta: {page, hasMore: result?.hasMore ?? false}});
+});
+app.get("/api/people/:id/filmography", async c => {
+  const id = personId.parse(c.req.param("id"));
+  const query = filmographyQuerySchema.parse(c.req.query());
+  if (query.coStar === id) throw new HTTPException(400, {message: "Choose a different co-star."});
+  const result = await catalog.filmography?.(id, query);
+  if (!result) throw new HTTPException(404, {message: "Person not found."});
+  return c.json({data: result});
+});
+app.get("/api/title/:mediaType/:tmdbId/cast", async c => {
+  const {mediaType, tmdbId} = titleParamsSchema.parse(c.req.param());
+  return c.json({data: await catalog.castCredits?.(mediaType, tmdbId) ?? []});
 });
 
 app.get("/api/title/:mediaType/:tmdbId", async (c) => {

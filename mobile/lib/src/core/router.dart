@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import '../screens/title_loader.dart';
 import '../screens/tv_screen.dart';
 import '../models/content.dart';
+import '../models/people.dart';
+import '../screens/person_filmography_screen.dart';
 import '../screens/auth_screen.dart';
 import '../screens/chat_screen.dart';
 import '../screens/home_shell.dart';
@@ -23,6 +25,18 @@ final router = GoRouter(
     GoRoute(path: '/home', builder: (_, _) => const HomeShell()),
     GoRoute(path: '/chat', builder: (_, _) => const ChatScreen()),
     GoRoute(path: '/search', builder: (_, _) => const SearchScreen()),
+    GoRoute(
+      path: '/person/:id',
+      builder: (_, state) {
+        final id = int.tryParse(state.pathParameters['id'] ?? '') ?? 0;
+        final extra = state.extra;
+        return PersonFilmographyScreen(
+          key: ValueKey(id),
+          id: id,
+          preview: extra is PersonSummary && extra.id == id ? extra : null,
+        );
+      },
+    ),
     GoRoute(path: '/catalog', redirect: (_, _) => '/home'),
     GoRoute(
       path: '/channels',

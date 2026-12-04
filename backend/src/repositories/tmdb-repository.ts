@@ -1,9 +1,10 @@
 import { and, eq, gt, like, desc, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import {normalizeSearch,rankSearch,searchRelevance} from '../services/search-ranking.js';
+import {normalizeSearch,rankSearch,searchRelevance,titleRelevance} from '../services/search-ranking.js';
 import {titleKey} from '../services/recommendation.js';
 import { getConfig } from "../config.js";
 import { contentItemSchema, type ContentItem, type MediaType } from "../domain/types.js";
+import { castCreditSchema, type FilmographyPage, type FilmographyQuery, type PeopleSearchPage, type Person } from "../domain/people.js";
 import { fixtureCatalog, fixtureProviders } from "../fixtures/catalog.js";
 import { getDatabase, type NexDatabase } from "../db/client.js";
 import { tmdbCache } from "../db/schema.js";
@@ -49,6 +50,9 @@ export interface TmdbRepository {
   knowledge?(type:'movie'|'series'|'person',id:number):Promise<Record<string,unknown>>;
   episodeKnowledge?(seriesId:number,season:number,episode:number):Promise<Record<string,unknown>>;
   people?(query:string):Promise<Array<{id:number;name:string}>>;
+  searchPeople?(query: string, page: number): Promise<PeopleSearchPage>;
+  filmography?(id: number, query: FilmographyQuery): Promise<FilmographyPage | null>;
+  castCredits?(mediaType: MediaType, id: number): Promise<NonNullable<ContentItem["castCredits"]>>;
   extras?(mediaType: MediaType,id:number):Promise<TitleExtras>;
   season?(id:number,number:number):Promise<SeasonExtras>;
   titleAliases?(mediaType: MediaType, id: number): Promise<string[]>;
@@ -186,7 +190,7 @@ export class LiveTmdbRepository implements TmdbRepository {
   }
   async knowledge(type:'movie'|'series'|'person',id:number):Promise<Record<string,unknown>> {
     const root=type==='series'?'tv':type;
-    const data=await this.request<Record<string,unknown>>(`/${root}/${id}`,{language:'en-US',append_to_response:type==='person'?'combined_credits':'credits'});
+    const data=type==='person' ? await this.personDetails(id) : await this.request<Record<string,unknown>>(`/${root}/${id}`,{language:'en-US',append_to_response:'credits'});
     // Only public, relevant catalog facts. Do not forward the entire API payload.
     const fields=['id','name','title','overview','biography','birthday','deathday','place_of_birth','status','in_production','number_of_seasons','number_of_episodes','first_air_date','last_air_date','next_episode_to_air','last_episode_to_air','production_countries','created_by'];
     const result:Record<string,unknown>=Object.fromEntries(fields.filter(k=>data[k]!==undefined).map(k=>[k,data[k]]));
@@ -195,6 +199,170 @@ export class LiveTmdbRepository implements TmdbRepository {
     result.crew=(credits.crew??[]).filter(p=>['Director','Writer','Creator','Screenplay'].includes(String(p.job))).slice(0,20).map(p=>({id:p.id,name:p.name,title:p.title,job:p.job,mediaType:p.media_type}));
     return result;
   }
+  private personDetails(id: number) {
+    // Share the public metadata cache with Chat; filmography consumes all cast credits.
+    return this.request<Record<string, unknown>>(`/person/${id}`, {
+      language: "en-US", append_to_response: "combined_credits",
+    });
+  }
+
+  private person(raw: Record<string, unknown>): Person {
+    const knownFor = Array.isArray(raw.known_for) ? raw.known_for.flatMap(title => {
+      const name = title?.title ?? title?.name;
+      return title?.adult !== true && typeof name === "string" && name.trim() ? [name] : [];
+    }) : [];
+    return {
+      id: Number(raw.id),
+      name: String(raw.name),
+      profileUrl: this.image(raw.profile_path, "w185"),
+      knownFor: [...new Set(knownFor)].slice(0, 3),
+      department: typeof raw.known_for_department === "string" ? raw.known_for_department : null,
+    };
+  }
+
+  async searchPeople(query: string, page = 1): Promise<PeopleSearchPage> {
+    const search = async (term: string, page = 1) => {
+      const payload = await this.request<{results?: Record<string, unknown>[]; total_pages?: number}>("/search/person", {
+        query: term, include_adult: "false", ...(page > 1 ? {page: String(page)} : {}),
+      });
+      return {
+        hasMore: page < Math.min(payload.total_pages ?? 1, 500),
+        results: (payload.results ?? []).filter(raw =>
+          raw.adult !== true && Number.isSafeInteger(raw.id) && Number(raw.id) > 0 &&
+            typeof raw.name === "string" && raw.name.trim()),
+      };
+    };
+    const exact = await search(query, page);
+    let {results} = exact;
+    if (page === 1 && !results.length && !exact.hasMore) {
+      const normalized = normalizeSearch(query);
+      const words = normalized.split(" ").sort((a, b) => b.length - a.length);
+      const fallback = normalized !== query.toLowerCase()
+        ? [normalized]
+        : words.length > 1 ? words.filter(word => word.length >= 4).slice(0, 2)
+        : normalized.length >= 6 ? [normalized.slice(0, -2)] : [];
+      const alternatives = await Promise.all([...new Set(fallback)].filter(Boolean).map(term => search(term)));
+      results = alternatives.flatMap(page => page.results).filter(raw => titleRelevance(query, String(raw.name)) >= .68);
+    }
+    const unique = new Map<number, Person>();
+    for (const raw of results) {
+      const person = this.person(raw);
+      if (!unique.has(person.id)) unique.set(person.id, person);
+    }
+    return {
+      people: [...unique.values()]
+        .map(person => ({person, score: titleRelevance(query, person.name)}))
+        .sort((a, b) => b.score - a.score)
+        .map(({person}) => person),
+      hasMore: exact.hasMore,
+    };
+  }
+
+  async castCredits(mediaType: MediaType, id: number): Promise<NonNullable<ContentItem["castCredits"]>> {
+    const credits = await this.request<{cast?: unknown}>(`/${mediaType === "series" ? "tv" : "movie"}/${id}/credits`, {language: "en-US"});
+    return this.normalizeCast(credits.cast) ?? [];
+  }
+
+  private normalizeCast(raw: unknown): ContentItem["castCredits"] {
+    if (!Array.isArray(raw)) return undefined;
+    const cast = raw.flatMap((actor, index) => {
+      const parsed = castCreditSchema.safeParse({
+        id: actor?.id,
+        name: typeof actor?.name === "string" ? actor.name.trim() : null,
+        order: actor?.order ?? index,
+        character: typeof actor?.character === "string" ? actor.character.trim() || null : null,
+        profileUrl: this.image(actor?.profile_path, "w185"),
+      });
+      return parsed.success ? [parsed.data] : [];
+    }).sort((a, b) => a.order - b.order);
+    const unique = new Map<number, {credit: typeof cast[number]; characters: Set<string>}>();
+    for (const actor of cast) {
+      const entry = unique.get(actor.id) ?? {credit: actor, characters: new Set<string>()};
+      if (actor.character) entry.characters.add(actor.character);
+      unique.set(actor.id, entry);
+    }
+    return [...unique.values()].map(({credit, characters}) => ({
+      ...credit, character: [...characters].join(" / ") || null,
+    }));
+  }
+
+  private castTitles(data: Record<string, unknown>) {
+    const raw = (data.combined_credits as {cast?: unknown} | undefined)?.cast;
+    const titles = new Map<string, {
+      value: Record<string, unknown>; mediaType: MediaType; date: string; characters: Set<string>;
+    }>();
+    if (!Array.isArray(raw)) return titles;
+    for (const credit of raw) {
+      if (credit?.adult === true || !Number.isSafeInteger(credit?.id) || credit.id <= 0 ||
+          (credit.media_type !== "movie" && credit.media_type !== "tv")) continue;
+      const mediaType: MediaType = credit.media_type === "tv" ? "series" : "movie";
+      const title = credit.title ?? credit.name;
+      if (typeof title !== "string" || !title.trim()) continue;
+      const key = `${mediaType}:${credit.id}`;
+      const entry = titles.get(key) ?? {
+        value: credit,
+        mediaType,
+        date: releaseDate(credit.release_date ?? credit.first_air_date) ?? "",
+        characters: new Set<string>(),
+      };
+      if (typeof credit.character === "string" && credit.character.trim()) entry.characters.add(credit.character.trim());
+      titles.set(key, entry);
+    }
+    return titles;
+  }
+
+  async filmography(id: number, query: FilmographyQuery): Promise<FilmographyPage | null> {
+    const [actor, coStar] = await Promise.all([
+      this.personDetails(id),
+      query.coStar === undefined ? null : this.personDetails(query.coStar),
+    ]).catch(error => {
+      if (error instanceof TmdbError && error.status === 404) return [null, null] as const;
+      throw error;
+    });
+    if (!actor || typeof actor.name !== "string") return null;
+    const shared = coStar ? this.castTitles(coStar) : null;
+    const candidates = [...this.castTitles(actor)].flatMap(([key, title]) => {
+      if ((shared && !shared.has(key)) || (query.mediaType !== "any" && query.mediaType !== title.mediaType)) return [];
+      const genres = Array.isArray(title.value.genre_ids)
+        ? title.value.genre_ids.filter((id: unknown): id is number => typeof id === "number" && Number.isSafeInteger(id))
+        : [];
+      return [{...title, key, genres}];
+    });
+    const genreIds = new Set(candidates.flatMap(title => title.genres));
+    const genres = new Map<number, string>();
+    if (genreIds.size) {
+      const lists = await Promise.all([...new Set(candidates.map(title => title.mediaType))].map(type =>
+        this.request<{genres?: Array<{id: number; name: string}>}>(`/genre/${type === "series" ? "tv" : "movie"}/list`, {language:"en-US"})
+          .catch(() => null)));
+      for (const list of lists) {
+        for (const genre of list?.genres ?? []) {
+          if (genreIds.has(genre.id)) genres.set(genre.id, genre.name);
+        }
+      }
+    }
+    const compare = (a: {date: string; key: string}, b: {date: string; key: string}) =>
+      b.date.localeCompare(a.date) || a.key.localeCompare(b.key);
+    const [date, key] = query.after?.split("/") ?? [];
+    const matching = candidates
+      .filter(title => (query.genre === undefined || title.genres.includes(query.genre)) &&
+        (date === undefined || key === undefined || compare(title, {date, key}) > 0))
+      .sort(compare);
+    const page = matching.slice(0, 20);
+    const credits = await Promise.all(page.map(async title => ({
+      // Combined credits include basic metadata; title details load on demand.
+      item: {...await this.summaryToItem(title.value, "", true), metadataOnly: true as const},
+      characters: [...title.characters],
+    })));
+    const last = page.at(-1);
+    return {
+      person: this.person(actor),
+      coStar: coStar ? this.person(coStar) : null,
+      genres: [...genres].map(([id, name]) => ({id, name})).sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id),
+      credits,
+      next: matching.length > page.length && last ? `${last.date}/${last.key}` : null,
+    };
+  }
+
   async extras(mediaType:MediaType,id:number):Promise<TitleExtras> {
     const root=`/${mediaType==="series"?"tv":"movie"}/${id}`;
     const data=await this.request<Record<string,unknown>>(root,{append_to_response:"videos",language:"en-US",include_video_language:"en,null"});
@@ -511,6 +679,7 @@ export class LiveTmdbRepository implements TmdbRepository {
 
   private detailToItem(value: Record<string, any>, mediaType: MediaType): ContentItem {
     const crew: Array<Record<string, unknown>> = value.credits?.crew ?? [];
+    const castCredits = this.normalizeCast(value.credits?.cast);
     const keywords = value.keywords?.keywords ?? value.keywords?.results ?? [];
     return contentItemSchema.parse({
       id: Number(value.id), mediaType, title: String(value.title ?? value.name), originalTitle: String(value.original_title ?? value.original_name ?? value.title ?? value.name),
@@ -521,6 +690,7 @@ export class LiveTmdbRepository implements TmdbRepository {
       posterUrl: this.image(value.poster_path, "w500"), backdropUrl: this.image(value.backdrop_path, "w1280"),
       genres: (value.genres ?? []).map((g: any) => String(g.name)), genreIds: (value.genres ?? []).map((g: any) => Number(g.id)), moods: [],
       keywords: keywords.slice(0, 40).map((k: any) => String(k.name)), cast: (value.credits?.cast ?? []).slice(0, 8).map((c: any) => String(c.name)),
+      castCredits: castCredits?.slice(0, 16), castCount: castCredits?.length,
       director: (crew.find((c) => c.job === "Director")?.name as string | undefined) ?? null,
       originalLanguage: typeof value.original_language === "string" ? value.original_language : null, availability: [],
     });
@@ -543,7 +713,7 @@ export class LiveTmdbRepository implements TmdbRepository {
   private async request<T>(path: string, params: Record<string, string>): Promise<T> {
     // Detailed title metadata already has a normalized, country-keyed cache.
     // Persisting the giant raw credits/providers response duplicates every write.
-    const cacheable=/^\/(genre\/|search\/|discover\/)|\/(recommendations|videos|release_dates|translations)$/.test(path)||Boolean(params.append_to_response && params.append_to_response!=='credits,keywords,watch/providers');
+    const cacheable=/^\/(genre\/|search\/|discover\/)|\/(recommendations|videos|release_dates|translations|credits)$/.test(path)||Boolean(params.append_to_response && params.append_to_response!=='credits,keywords,watch/providers');
     const key=`request:${createHash("sha256").update(JSON.stringify([path,Object.entries(params).sort()])).digest("hex")}`;
     if(!cacheable)return this.fetchRequest<T>(path,params);
     const pending=this.inFlight.get(key);if(pending)return pending as Promise<T>;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { castCreditSchema } from "./people.js";
 
 export const mediaTypeSchema = z.enum(["movie", "series"]);
 export type MediaType = z.infer<typeof mediaTypeSchema>;
@@ -41,6 +42,8 @@ export const contentItemSchema = z.object({
   moods: z.array(z.string()),
   keywords: z.array(z.string()),
   cast: z.array(z.string()),
+  castCredits: z.array(castCreditSchema).optional(),
+  castCount: z.number().int().nonnegative().optional(),
   director: z.string().nullable(),
   originalLanguage: z.string().nullable(),
   availability: z.array(availabilitySchema),

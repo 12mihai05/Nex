@@ -8,9 +8,12 @@ import 'chat_stream.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../models/content.dart';
+import '../models/cast_credit.dart';
+import '../models/people.dart';
 import '../services/release_notification_service.dart';
 
 typedef TitleSearchPage = ({List<ContentItem> items, bool hasMore});
+typedef PeopleSearchPage = ({List<PersonSummary> people, bool hasMore});
 
 class NexApiClient {
   NexApiClient({FlutterSecureStorage? storage, Dio? client})
@@ -417,6 +420,47 @@ class NexApiClient {
             as Map)
         .cast<String, dynamic>(),
   );
+  Future<List<CastCredit>> titleCast(String type, int id) async =>
+      (await list('/api/title/$type/$id/cast'))
+          .map(CastCredit.fromJson)
+          .toList();
+
+  Future<PeopleSearchPage> searchPeople(String query, {int page = 1}) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/api/people/search',
+      queryParameters: {'q': query, 'page': page},
+    );
+    final body = response.data!;
+    return (
+      people: (body['data'] as List)
+          .map(
+            (data) =>
+                PersonSummary.fromJson((data as Map).cast<String, dynamic>()),
+          )
+          .toList(),
+      hasMore: (body['meta'] as Map?)?['hasMore'] == true,
+    );
+  }
+
+  Future<FilmographyPage> filmography(
+    int id, {
+    String mediaType = 'any',
+    int? genre,
+    int? coStar,
+    String? after,
+  }) async {
+    final url = Uri(
+      path: '/api/people/$id/filmography',
+      queryParameters: {
+        'mediaType': mediaType,
+        if (genre != null) 'genre': '$genre',
+        if (coStar != null) 'coStar': '$coStar',
+        'after': ?after,
+      },
+    );
+    return FilmographyPage.fromJson(await object(url.toString()));
+  }
+
   Future<Map<String, dynamic>> surprise({
     int? maxMinutes,
     int? minMinutes,
