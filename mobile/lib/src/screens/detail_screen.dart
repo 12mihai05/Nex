@@ -17,11 +17,13 @@ class DetailScreen extends ConsumerWidget {
   const DetailScreen({
     super.key,
     required this.item,
+    this.recommendationExplanation,
     this.watchOffersPending = false,
     this.watchOffersFailed = false,
     this.onRetryWatchOffers,
   });
   final ContentItem item;
+  final String? recommendationExplanation;
   final bool watchOffersPending, watchOffersFailed;
   final VoidCallback? onRetryWatchOffers;
   @override
@@ -129,33 +131,35 @@ class DetailScreen extends ConsumerWidget {
                     ),
                   const SizedBox(height: 20),
                   TitleCast(item: item),
-                  const SizedBox(height: 28),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(18),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.primaryContainer
-                          .withValues(alpha: .45),
-                      borderRadius: BorderRadius.circular(20),
+                  if (recommendationExplanation case final explanation?) ...[
+                    const SizedBox(height: 28),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.primaryContainer
+                            .withValues(alpha: .45),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Why this was picked',
+                            style: Theme.of(context).textTheme.labelLarge
+                                ?.copyWith(
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                          ),
+                          const SizedBox(height: 8),
+                          SelectableText(
+                            explanation,
+                            style: Theme.of(context).textTheme.bodyLarge,
+                          ),
+                        ],
+                      ),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'WHY THIS',
-                          style: Theme.of(context).textTheme.labelLarge
-                              ?.copyWith(
-                                color: Theme.of(context).colorScheme.primary,
-                              ),
-                        ),
-                        const SizedBox(height: 8),
-                        SelectableText(
-                          controller.reasonFor(item),
-                          style: Theme.of(context).textTheme.bodyLarge,
-                        ),
-                      ],
-                    ),
-                  ),
+                  ],
                   const SizedBox(height: 28),
                   Text(
                     'Watch now',

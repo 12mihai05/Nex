@@ -103,7 +103,7 @@ void main() {
       final delegate =
           grid.gridDelegate as SliverGridDelegateWithMaxCrossAxisExtent;
       expect(delegate.maxCrossAxisExtent, 180);
-      expect(delegate.childAspectRatio, .49);
+      expect(delegate.childAspectRatio, .46);
       expect(delegate.crossAxisSpacing, 14);
       expect(delegate.mainAxisSpacing, 18);
       expect(

@@ -13,10 +13,12 @@ class TitleLoader extends ConsumerStatefulWidget {
     required this.id,
     required this.mediaType,
     this.preview,
+    this.recommendationExplanation,
   });
   final int id;
   final String mediaType;
   final ContentItem? preview;
+  final String? recommendationExplanation;
   @override
   ConsumerState<TitleLoader> createState() => _TitleLoaderState();
 }
@@ -24,11 +26,22 @@ class TitleLoader extends ConsumerStatefulWidget {
 class _TitleLoaderState extends ConsumerState<TitleLoader> {
   late Future<ContentItem?> item;
   ContentItem? preview;
+  String? recommendationExplanation;
   @override
   void initState() {
     super.initState();
     preview = widget.preview;
+    recommendationExplanation = widget.recommendationExplanation;
     load();
+  }
+
+  @override
+  void didUpdateWidget(covariant TitleLoader oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.recommendationExplanation !=
+        widget.recommendationExplanation) {
+      recommendationExplanation = widget.recommendationExplanation;
+    }
   }
 
   void load() {
@@ -66,6 +79,7 @@ class _TitleLoaderState extends ConsumerState<TitleLoader> {
       (previous, next) => setState(() {
         if (previous?.$1 != next.$1 || previous?.$2 != next.$2) {
           preview = null;
+          recommendationExplanation = null;
         }
         load();
       }),
@@ -80,6 +94,7 @@ class _TitleLoaderState extends ConsumerState<TitleLoader> {
         if (display != null) {
           return DetailScreen(
             item: display,
+            recommendationExplanation: recommendationExplanation,
             watchOffersPending: pending,
             watchOffersFailed: !pending && loaded == null,
             onRetryWatchOffers: () => setState(load),

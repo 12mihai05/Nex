@@ -134,7 +134,12 @@ describe('semantic personalization and source-to-feed integration',()=>{
     await users.applyFeedback('alice',titles[1]!,'super_like');state=await users.getRecommendationState('alice');
     expect(state.watchedKeys.has('movie:2')).toBe(false);
     const p=await service.prepare(titles,state,'alice',query);expect(p.mode).toBe('semantic');
-    expect(rankCandidates(titles,query,{...state,...p,viewerIds:['alice'],temporaryMoods:[]},1)[0]!.item.id%2).toBe(0);
+    const picked = rankCandidates(titles,query,{...state,...p,viewerIds:['alice'],temporaryMoods:[]},1)[0]!;
+    expect(picked.item.id % 2).toBe(0);
+    expect(picked.explanation).toContain("“Synthetic 2”, a title you liked.");
+    const bob = await users.getRecommendationState('bob');
+    const other = await service.prepare(titles,bob,'bob',query);
+    expect(rankCandidates([picked.item],query,{...bob,...other,viewerIds:['bob'],temporaryMoods:[]})[0]?.explanation).toBeUndefined();
     await users.applyFeedback('alice',titles[1]!,'meh');state=await users.getRecommendationState('alice');
     expect((await service.prepare(titles,state,'alice',query)).reason).toBe('no_evidence');
   });

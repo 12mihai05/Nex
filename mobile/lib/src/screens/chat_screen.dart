@@ -454,7 +454,7 @@ class _Message extends StatelessWidget {
                     ),
                   ),
                   CarouselChatBlock() => SizedBox(
-                    height: 282,
+                    height: ContentCard.shelfHeight(context),
                     width: MediaQuery.sizeOf(context).width - 32,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,

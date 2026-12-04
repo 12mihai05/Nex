@@ -21,7 +21,7 @@ class ContentShelf extends ConsumerWidget {
         ),
         const SizedBox(height: 14),
         SizedBox(
-          height: 284,
+          height: ContentCard.shelfHeight(context),
           child: ListView.separated(
             // Without a local storage key, every carousel inherits the feed's
             // saved offset. A new title set must also get a fresh position.
@@ -38,6 +38,7 @@ class ContentShelf extends ConsumerWidget {
               final item = row.items[index];
               return ContentCard(
                 item: item,
+                fromRecommendation: true,
                 onLongPress: () => showQuickActions(context, ref, item),
               );
             },

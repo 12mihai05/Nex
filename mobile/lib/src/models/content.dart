@@ -58,6 +58,7 @@ class ContentItem {
     this.overviewLanguage,
     this.availabilityStatus,
     this.availabilityLink,
+    this.recommendationExplanation,
   });
   final int id;
   final MediaType mediaType;
@@ -81,6 +82,7 @@ class ContentItem {
   final String? releaseDate, releaseCountry;
   final String? cinemaDateKind, overviewLanguage;
   final String? availabilityStatus, availabilityLink;
+  final String? recommendationExplanation;
 
   String get key => '${mediaType.name}:$id';
   String get metadata => [
@@ -99,7 +101,21 @@ class ContentItem {
           .firstOrNull ??
       availability.firstOrNull;
 
-  factory ContentItem.fromJson(Map<String, dynamic> json) => ContentItem(
+  factory ContentItem.fromRecommendation(Map<String, dynamic> result) {
+    final explanation = (result['explanation'] as String?)?.trim();
+    return ContentItem.fromJson(
+      (result['item'] as Map).cast<String, dynamic>(),
+      recommendationExplanation: explanation == null || explanation.isEmpty
+          ? null
+          : explanation,
+    );
+  }
+
+  factory ContentItem.fromJson(
+    Map<String, dynamic> json, {
+    String? recommendationExplanation,
+  }) => ContentItem(
+    recommendationExplanation: recommendationExplanation,
     id: json['id'] as int,
     metadataOnly: json['metadataOnly'] as bool? ?? false,
     releaseDate: json['releaseDate'] as String?,
@@ -138,6 +154,13 @@ class ContentItem {
         )
         .toList(),
   );
+}
+
+/// A specific recommendation was selected. Ordinary title links still carry
+/// only a ContentItem, even when its artwork came from a recommendation.
+class TitleRecommendation {
+  const TitleRecommendation(this.item);
+  final ContentItem item;
 }
 
 class ContentRow {

@@ -111,7 +111,25 @@ export class PersonalizationService {
       for(const item of items) {
         const vector=vectorFor(item); if(!vector) continue;
         const adjustment=semanticAdjustment(item,vector,interests), evidence: RecommendationEvidence[]=[];
-        if(adjustment.boost>.05) evidence.push({code:'semantic:interest',label:adjustment.positive?`its premise may appeal to your interest in ${adjustment.positive.label}`:'its premise is related to your interests',weight:adjustment.boost});
+        if (adjustment.boost > .05) {
+          const interest = adjustment.positive;
+          const favourite = interest?.favourite;
+          const explanation = favourite
+            ? favourite.key === titleKey(item)
+              ? "You liked this title before."
+              : favourite.count === 1
+                ? `Its catalog details are similar to “${favourite.title}”, a title you liked.`
+                : `Its catalog details are similar to a group of titles you liked, including “${favourite.title}”.`
+            : interest?.signal
+              ? `Its catalog details may appeal to your interest in ${interest.signal.key}.`
+              : undefined;
+          evidence.push({
+            code: 'semantic:interest',
+            label: interest ? `its premise may appeal to your interest in ${interest.label}` : 'its premise is related to your interests',
+            weight: adjustment.boost,
+            ...(explanation ? {explanation} : {}),
+          });
+        }
         if(adjustment.penalty>.05) evidence.push({code:'semantic:avoid',label:'its premise may overlap with something you dislike',weight:-adjustment.penalty});
         result.personalAdjustments.set(titleKey(item),evidence); result.covered++;
       }

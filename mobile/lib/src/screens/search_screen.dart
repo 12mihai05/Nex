@@ -138,7 +138,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   padding: const EdgeInsets.all(16),
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                     maxCrossAxisExtent: 180,
-                    childAspectRatio: .49,
+                    childAspectRatio: ContentCard.gridAspectRatio,
                     crossAxisSpacing: 14,
                     mainAxisSpacing: 18,
                   ),

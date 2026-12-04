@@ -116,11 +116,13 @@ export interface RecommendationEvidence {
   code: string;
   label: string;
   weight: number;
+  explanation?: string;
 }
 
 export interface RankedContent {
   item: ContentItem;
   score: number;
   reason: string;
+  explanation?: string;
   evidence: RecommendationEvidence[];
 }

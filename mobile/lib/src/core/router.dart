@@ -62,18 +62,22 @@ final router = GoRouter(
       path: '/title/:type/:id',
       builder: (_, state) {
         final extra = state.extra;
+        final item = switch (extra) {
+          TitleRecommendation(:final item) => item,
+          ContentItem() => extra,
+          _ => null,
+        };
         final id = int.tryParse(state.pathParameters['id'] ?? '');
         final mediaType = state.pathParameters['type'] ?? 'movie';
+        final matching =
+            item != null && item.id == id && item.mediaType.name == mediaType;
         return TitleLoader(
           key: ValueKey('$mediaType:$id'),
           id: id ?? 0,
           mediaType: mediaType,
-          preview:
-              extra is ContentItem &&
-                  extra.id == id &&
-                  extra.mediaType.name == mediaType &&
-                  !extra.metadataOnly
-              ? extra
+          preview: matching && !item.metadataOnly ? item : null,
+          recommendationExplanation: matching && extra is TitleRecommendation
+              ? item.recommendationExplanation
               : null,
         );
       },
