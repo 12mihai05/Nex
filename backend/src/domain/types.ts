@@ -9,9 +9,11 @@ export const availabilitySchema = z.object({
   providerId: z.number().int(),
   providerName: z.string(),
   logoUrl: z.string().nullable(),
-  access: z.enum(["included", "rent", "buy", "subscription_required"]),
+  access: z.enum(["included", "free", "ads", "rent", "buy", "subscription_required"]),
   owned: z.boolean(),
 });
+export const isStreamingAccess = (access: z.infer<typeof availabilitySchema>["access"]) =>
+  access === "included" || access === "free" || access === "ads";
 
 export const contentItemSchema = z.object({
   id: z.number().int(),
@@ -42,6 +44,8 @@ export const contentItemSchema = z.object({
   director: z.string().nullable(),
   originalLanguage: z.string().nullable(),
   availability: z.array(availabilitySchema),
+  availabilityStatus: z.enum(["reported", "unavailable"]).optional(),
+  availabilityLink: z.string().url().optional(),
 });
 export type ContentItem = z.infer<typeof contentItemSchema>;
 

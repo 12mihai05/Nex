@@ -120,6 +120,13 @@
       "when": 1793142253825,
       "tag": "0016_real_klaw",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1796421600000,
+      "tag": "0017_release_fulfillment",
+      "breakpoints": true
     }
   ]
 }

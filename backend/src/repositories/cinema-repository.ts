@@ -118,7 +118,7 @@ export function supplementReleases(info:ReleaseInfo,cinema:CinemaInfo,now=Date.n
   const dates=[...new Set(dateRows.map(l=>l.date!))];
   const existing=info.releases.find(r=>r.kind==='cinema');
   const conflict=cinema.dateConflict||!!(existing?.date&&dates.some(d=>d!==existing.date));
-  const releases=info.releases.map(r=>r.kind==='cinema'&&conflict?{...r,alertEligible:false}:r);
+  const releases=info.releases.map(r=>r.kind==='cinema'&&!r.reissue&&conflict?{...r,alertEligible:false}:r);
   if(!existing&&dates.length===1&&!conflict){
     const date=dates[0]!;
     const firstObserved=dateRows.map(r=>r.firstObservedAt).sort()[0]!;

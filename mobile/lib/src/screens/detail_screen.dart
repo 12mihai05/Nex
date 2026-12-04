@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../widgets/release_details.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../models/content.dart';
 import '../state/app_controller.dart';
@@ -12,13 +13,24 @@ import '../widgets/title_broadcasts.dart';
 import '../widgets/title_extras.dart';
 
 class DetailScreen extends ConsumerWidget {
-  const DetailScreen({super.key, required this.item});
+  const DetailScreen({
+    super.key,
+    required this.item,
+    this.watchOffersPending = false,
+    this.watchOffersFailed = false,
+    this.onRetryWatchOffers,
+  });
   final ContentItem item;
+  final bool watchOffersPending, watchOffersFailed;
+  final VoidCallback? onRetryWatchOffers;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(appControllerProvider);
     final controller = ref.read(appControllerProvider.notifier);
     final saved = state.watchlist.contains(item.key);
+    final availabilityFailed =
+        watchOffersFailed || item.availabilityStatus == 'unavailable';
+    final watchLink = Uri.tryParse(item.availabilityLink ?? '');
     return Scaffold(
       body: CustomScrollView(
         slivers: [
@@ -169,35 +181,99 @@ class DetailScreen extends ConsumerWidget {
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                   const SizedBox(height: 10),
-                  if (item.availability.isEmpty)
+                  if (watchOffersPending)
                     const ListTile(
                       contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.info_outline),
-                      title: Text('No provider availability reported'),
+                      title: Text('Checking watch availability…'),
                     )
-                  else
-                    ...item.availability.map(
-                      (availability) => ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: CircleAvatar(
-                          child: Text(
-                            availability.providerName.characters.first,
-                          ),
-                        ),
-                        title: Text(availability.providerName),
-                        subtitle: Text(
-                          availability.access == 'included' &&
-                                  availability.owned
-                              ? 'Included with your service'
-                              : availability.access == 'rent'
-                              ? 'Rent or buy'
-                              : 'Subscription required · You don’t have this service',
-                        ),
-                        trailing: availability.owned
-                            ? const Icon(Icons.check_circle_outline)
-                            : null,
+                  else if (availabilityFailed)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.info_outline),
+                      title: Text(
+                        'Could not check watch availability in ${state.country}.',
                       ),
-                    ),
+                      trailing: onRetryWatchOffers == null
+                          ? null
+                          : TextButton(
+                              onPressed: onRetryWatchOffers,
+                              child: const Text('Retry'),
+                            ),
+                    )
+                  else ...[
+                    if (item.availability.isEmpty)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.info_outline),
+                        title: Text(
+                          'No watch offers reported in ${state.country}.',
+                        ),
+                      )
+                    else
+                      ...item.availability.map(
+                        (availability) => ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: CircleAvatar(
+                            child: Text(
+                              availability.providerName.characters.first,
+                            ),
+                          ),
+                          title: Text(availability.providerName),
+                          subtitle: Text(switch (availability.access) {
+                            'included' ||
+                            'subscription_required' => 'Subscription',
+                            'free' => 'Free',
+                            'ads' => 'Free with ads',
+                            'rent' => 'Rent',
+                            'buy' => 'Buy',
+                            _ => 'Access type unknown',
+                          }),
+                          trailing:
+                              (state.demoMode
+                                  ? state.providers.contains(
+                                      availability.providerId,
+                                    )
+                                  : availability.owned)
+                              ? const Tooltip(
+                                  message: 'Your service',
+                                  child: Icon(Icons.check_circle_outline),
+                                )
+                              : null,
+                        ),
+                      ),
+                    if (item.availabilityStatus == 'reported')
+                      const Text('Availability data by JustWatch'),
+                    if (watchLink != null &&
+                        watchLink.scheme == 'https' &&
+                        watchLink.hasAuthority)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton.icon(
+                          onPressed: () async {
+                            bool opened;
+                            try {
+                              opened = await launchUrl(
+                                watchLink,
+                                mode: LaunchMode.externalApplication,
+                              );
+                            } catch (_) {
+                              opened = false;
+                            }
+                            if (!opened && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Could not open watch options.',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.open_in_new),
+                          label: const Text('Open regional watch options'),
+                        ),
+                      ),
+                  ],
                   const SizedBox(height: 22),
                   Text('On TV', style: Theme.of(context).textTheme.titleLarge),
                   const SizedBox(height: 8),

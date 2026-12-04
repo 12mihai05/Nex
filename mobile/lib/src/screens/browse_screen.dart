@@ -161,7 +161,7 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
                               viewer.reactions[i.key] != 'dislike' &&
                               i.availability.any(
                                 (a) =>
-                                    a.access == 'included' &&
+                                    a.isStreaming &&
                                     (providers ?? viewer.providers).contains(
                                       a.providerId,
                                     ),

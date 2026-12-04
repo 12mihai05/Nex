@@ -15,6 +15,10 @@ class Availability {
   final String access;
   final bool owned;
   final String? logoUrl;
+  bool get isStreaming => switch (access) {
+    'included' || 'free' || 'ads' => true,
+    _ => false,
+  };
 
   factory Availability.fromJson(Map<String, dynamic> json) => Availability(
     providerId: json['providerId'] as int? ?? 0,
@@ -48,6 +52,8 @@ class ContentItem {
     this.releaseCountry,
     this.cinemaDateKind,
     this.overviewLanguage,
+    this.availabilityStatus,
+    this.availabilityLink,
   });
   final int id;
   final MediaType mediaType;
@@ -68,6 +74,7 @@ class ContentItem {
   final bool metadataOnly;
   final String? releaseDate, releaseCountry;
   final String? cinemaDateKind, overviewLanguage;
+  final String? availabilityStatus, availabilityLink;
 
   String get key => '${mediaType.name}:$id';
   String get metadata => [
@@ -82,7 +89,7 @@ class ContentItem {
   ].join('  ·  ');
   Availability? get bestAvailability =>
       availability
-          .where((entry) => entry.owned && entry.access == 'included')
+          .where((entry) => entry.owned && entry.isStreaming)
           .firstOrNull ??
       availability.firstOrNull;
 
@@ -93,6 +100,8 @@ class ContentItem {
     releaseCountry: json['releaseCountry'] as String?,
     cinemaDateKind: json['cinemaDateKind'] as String?,
     overviewLanguage: json['overviewLanguage'] as String?,
+    availabilityStatus: json['availabilityStatus'] as String?,
+    availabilityLink: json['availabilityLink'] as String?,
     mediaType: json['mediaType'] == 'series'
         ? MediaType.series
         : MediaType.movie,

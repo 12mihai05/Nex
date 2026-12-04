@@ -45,6 +45,57 @@ it("still supports local in-memory SQLite", () => {
   expect(result.status).toBe(0);
 }, 30_000);
 
+it("shows an authenticated movie alert until the inbox event is delivered", () => {
+  const result = run(`
+    import assert from "node:assert/strict";
+    const { getDatabase, closeDatabase } = await import("./src/db/client.ts");
+    const { migrate } = await import("drizzle-orm/libsql/migrator");
+    const { FixtureTmdbRepository } = await import("./src/repositories/tmdb-repository.ts");
+    const { ReleaseTracking } = await import("./src/services/release-tracking.ts");
+    const db = getDatabase();
+    await migrate(db, { migrationsFolder: "./drizzle" });
+    const date = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+    const catalogReleases = async (mediaType, id, country) => ({
+      title: "Test film", releases: [{ key: "cinema:" + country, kind: "cinema", date, season: null, country }]
+    });
+    Object.assign(FixtureTmdbRepository.prototype, { releases: catalogReleases });
+    const { default: app } = await import("./src/app.ts");
+    const { auth } = await import("./src/auth.ts");
+    const signup = await auth.handler(new Request("http://localhost:8787/api/auth/sign-up/email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Test", email: "release-alert@example.test", password: "release-test-password-12345" })
+    }));
+    assert.equal(signup.status, 200);
+    const token = signup.headers.get("set-auth-token");
+    assert.ok(token);
+    const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
+    const request = (path, body) => app.request("http://localhost:8787" + path, {
+      headers, ...(body ? { method: "POST", body: JSON.stringify(body) } : {})
+    });
+    const alert = async () => {
+      const response = await request("/api/title/movie/42/releases");
+      assert.equal(response.status, 200);
+      return (await response.json()).data.alerts.find(row => row.kind === "cinema");
+    };
+    const follow = () => request("/api/me/release-subscriptions", {
+      mediaType: "movie", tmdbId: 42, kind: "cinema", enabled: true
+    });
+    assert.deepEqual(await alert(), { kind: "cinema", enabled: false, actionable: true, allowUnknown: false });
+    assert.equal((await follow()).status, 200);
+    assert.equal((await alert()).enabled, true);
+    const tracking = new ReleaseTracking(new FixtureTmdbRepository(), db);
+    assert.equal((await tracking.sync(new Date(date + "T12:00:00Z"))).created, 1);
+    assert.deepEqual(await alert(), { kind: "cinema", enabled: false, actionable: false, allowUnknown: false });
+    assert.equal((await follow()).status, 409);
+    const inbox = await request("/api/me/notifications");
+    assert.equal(inbox.status, 200);
+    assert.equal((await inbox.json()).data.items.length, 1);
+    await closeDatabase();
+  `, ":memory:");
+  expect(result.status, "Authenticated release alert subprocess failed").toBe(0);
+}, 30_000);
+
 it("rejects local database configuration on Vercel before loading SQLite", () => {
   const result = run(`
     const { getDatabase } = await import("./src/db/client.ts");

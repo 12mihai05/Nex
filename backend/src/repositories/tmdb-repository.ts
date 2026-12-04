@@ -1,5 +1,7 @@
 import { and, eq, gt, like, desc, inArray, sql } from "drizzle-orm";
-import {normalizeSearch,rankSearch,titleRelevance} from '../services/search-ranking.js';
+import { z } from "zod";
+import {normalizeSearch,rankSearch,searchRelevance} from '../services/search-ranking.js';
+import {titleKey} from '../services/recommendation.js';
 import { getConfig } from "../config.js";
 import { contentItemSchema, type ContentItem, type MediaType } from "../domain/types.js";
 import { fixtureCatalog, fixtureProviders } from "../fixtures/catalog.js";
@@ -52,6 +54,7 @@ export interface TmdbRepository {
   titleAliases?(mediaType: MediaType, id: number): Promise<string[]>;
   readonly mode: "live" | "fixture";
   search(options: CatalogSearchOptions): Promise<ContentItem[]>;
+  searchPage?(options: CatalogSearchOptions): Promise<{items: ContentItem[]; hasMore: boolean}>;
   discover(options: DiscoverOptions): Promise<ContentItem[]>;
   getTitle(mediaType: MediaType, id: number, region: string, ownedProviderIds?: number[]): Promise<ContentItem | null>;
   getProviders(region: string): Promise<Array<{ id: number; name: string; logoUrl: string | null }>>;
@@ -90,7 +93,7 @@ export class FixtureTmdbRepository implements TmdbRepository {
   async getTitle(mediaType: MediaType, id: number, _region: string, ownedProviderIds: number[] = []): Promise<ContentItem | null> {
     const item = fixtureCatalog.find((candidate) => candidate.id === id && candidate.mediaType === mediaType);
     if (!item) return null;
-    return { ...item, availability: item.availability.map((entry) => ({ ...entry, owned: ownedProviderIds.length ? ownedProviderIds.includes(entry.providerId) : entry.owned })) };
+    return { ...item, availability: item.availability.map((entry) => ({ ...entry, owned: ownedProviderIds.includes(entry.providerId) })) };
   }
 
   async getProviders(): Promise<typeof fixtureProviders> {
@@ -99,6 +102,29 @@ export class FixtureTmdbRepository implements TmdbRepository {
 }
 
 const tmdbResultSchema = contentItemSchema.partial().passthrough();
+const watchOfferSchema = z.object({
+  provider_id: z.number().int().positive(),
+  provider_name: z.string().trim().min(1),
+  logo_path: z.string().nullish(),
+});
+const watchRegionSchema = z.object({
+  link: z.string().optional(),
+  flatrate: z.array(watchOfferSchema).optional(),
+  free: z.array(watchOfferSchema).optional(),
+  ads: z.array(watchOfferSchema).optional(),
+  rent: z.array(watchOfferSchema).optional(),
+  buy: z.array(watchOfferSchema).optional(),
+});
+const regionalAvailabilitySchema = contentItemSchema.pick({availability:true,availabilityLink:true});
+type RegionalAvailability = z.infer<typeof regionalAvailabilitySchema>;
+
+const offerTypes = [
+  ["flatrate", "included"], ["free", "free"], ["ads", "ads"], ["rent", "rent"], ["buy", "buy"],
+] as const;
+const unavailable: Pick<ContentItem, "availability" | "availabilityStatus"> = {
+  availability: [],
+  availabilityStatus: "unavailable",
+};
 
 export class LiveTmdbRepository implements TmdbRepository {
   async releases(mediaType:MediaType,id:number,country:string):Promise<ReleaseInfo> {
@@ -185,11 +211,16 @@ export class LiveTmdbRepository implements TmdbRepository {
     return {videos,episodes};
   }
   async titleAliases(mediaType: MediaType, id: number): Promise<string[]> {
-    const key=`aliases:${mediaType}:${id}`;
+    const key = `title-aliases:${mediaType}:${id}`;
     const cached=await this.readCache(key);
     if(Array.isArray(cached)) return cached.filter((v):v is string=>typeof v==="string");
-    const data=await this.request<{translations?:Array<{data?:{title?:string;name?:string}}>}>(`/${mediaType==="series"?"tv":"movie"}/${id}/translations`,{});
-    const titles=[...new Set((data.translations??[]).flatMap(t=>[t.data?.title,t.data?.name]).filter((v):v is string=>Boolean(v)))].slice(0,80);
+    const data = await this.request<{
+      translations?: { translations?: Array<{ data?: { title?: string; name?: string } }> };
+      alternative_titles?: { titles?: Array<{ title?: string }>; results?: Array<{ title?: string }> };
+    }>(`/${mediaType === "series" ? "tv" : "movie"}/${id}`, {append_to_response:"translations,alternative_titles"});
+    const translations = (data.translations?.translations ?? []).flatMap(t => [t.data?.title, t.data?.name]);
+    const alternatives = (data.alternative_titles?.titles ?? data.alternative_titles?.results ?? []).map(t => t.title);
+    const titles = [...new Set([...translations, ...alternatives].filter((v): v is string => typeof v === "string" && Boolean(v.trim())))];
     await this.writeCache(key,"metadata",titles,getConfig().TMDB_METADATA_CACHE_TTL_SECONDS);
     return titles;
   }
@@ -207,34 +238,101 @@ export class LiveTmdbRepository implements TmdbRepository {
   constructor(private readonly token: string, private readonly db: NexDatabase = getDatabase()) {}
 
   async search(options: CatalogSearchOptions): Promise<ContentItem[]> {
-    const payload = await this.request<{ results?: Record<string, unknown>[] }>("/search/multi", {
-      query: options.query, include_adult: "false", language: "en-US", page: String(options.page ?? 1), region: options.region,
-    });
-    const candidates = (payload.results ?? []).filter((result) => result.media_type === "movie" || result.media_type === "tv").slice(0, 20);
-    const found=await Promise.all(candidates.map((result) => this.summaryToItem(result, options.region, options.summaryOnly)));
-    if((options.page??1)===1&&!found.some(i=>Math.max(titleRelevance(options.query,i.title),titleRelevance(options.query,i.originalTitle??''))>=.68)){
+    return (await this.searchPage(options)).items;
+  }
+
+  async searchPage(options: CatalogSearchOptions): Promise<{items: ContentItem[]; hasMore: boolean}> {
+    const {query, region, page = 1, summaryOnly} = options;
+    const normalized = normalizeSearch(query);
+    const characters = Array.from(normalized).length;
+    const eastAsianTitle = characters >= 2 && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(normalized);
+    const verifyAliases = characters >= 4 || eastAsianTitle;
+    const specificQuery = normalized.includes(" ") || characters >= 7 || eastAsianTitle;
+    const canLookAhead = page <= 2 && specificQuery;
+    const requestPage = (searchPage: number, searchQuery = query) =>
+      this.request<{results?: Record<string, unknown>[]; total_pages?: number}>("/search/multi", {
+        query: searchQuery, include_adult: "false", language: "en-US", page: String(searchPage), region,
+      });
+    const summaries = (results: Record<string, unknown>[] = []) => Promise.all(results
+      .filter(raw => (raw.media_type === "movie" || raw.media_type === "tv") && Number.isInteger(raw.id) && Number(raw.id) > 0)
+      .map(raw => this.summaryToItem(raw, region, true)));
+
+    const first = await requestPage(canLookAhead ? 1 : page);
+    const firstItems = await summaries(first.results);
+    const exactKeys = new Set(firstItems.filter(item => searchRelevance(query, item) === 1).map(titleKey));
+    const useLookahead = canLookAhead && exactKeys.size !== 1 && (first.total_pages ?? 0) > 1;
+    const second = useLookahead || (canLookAhead && page === 2)
+      ? await (page === 2 ? requestPage(2) : requestPage(2).catch(() => undefined))
+      : undefined;
+    const secondItems = await summaries(second?.results);
+    const primary = canLookAhead && page === 2 && !useLookahead ? secondItems : firstItems;
+    const lookahead = useLookahead ? secondItems : [];
+    const found = new Map<string, ContentItem>();
+    for (const item of [...primary, ...lookahead]) {
+      if (!found.has(titleKey(item))) found.set(titleKey(item), item);
+    }
+
+    const aliases = new Map<string, string[]>();
+    const aliasesFor = (item: ContentItem) => aliases.get(titleKey(item)) ?? [];
+    if (verifyAliases && (lookahead.length || !primary.some(item => searchRelevance(query, item) === 1))) {
+      const needsVerification = (item: ContentItem) => searchRelevance(query, item) < .68;
+      const weak = [...found.values()].filter(needsVerification);
+      // Reserve two of four lookups for the next page. Otherwise a full first
+      // page of opaque matches can spend the entire budget before lookahead.
+      const shortlist = new Map<string, ContentItem>();
+      const firstWeak = !specificQuery && primary.some(item => searchRelevance(query, item) >= .88) ? [] : weak;
+      for (const item of [...lookahead.filter(needsVerification).slice(0, 2), ...firstWeak]) {
+        shortlist.set(titleKey(item), item);
+        if (shortlist.size === 4) break;
+      }
+      await Promise.all([...shortlist].map(async ([key, item]) => {
+        aliases.set(key, await this.titleAliases(item.mediaType, item.id).catch(() => []));
+      }));
+    }
+    if ((page === 1 || useLookahead) && ![...found.values()].some(item => searchRelevance(query, item, aliasesFor(item)) >= .68)) {
       // TMDB can miss a multiword title after one typo. Retrieve by a remaining
       // distinctive word, then require a strong full-title match locally.
-      const words=[...new Set(normalizeSearch(options.query).split(' ').filter(w=>w.length>=5))].sort((a,b)=>b.length-a.length).slice(0,2);
-      if(normalizeSearch(options.query).split(' ').length>1){
-        const fallbacks=await Promise.all(words.map(query=>this.request<{results?:Record<string,unknown>[]}>('/search/multi',{query,include_adult:'false',language:'en-US',page:'1',region:options.region}).catch(()=>({results:[]}))));
-        for(const raw of fallbacks.flatMap(p=>p.results??[])){
-          if(!['movie','tv'].includes(String(raw.media_type))||Math.max(titleRelevance(options.query,String(raw.title??raw.name??'')),titleRelevance(options.query,String(raw.original_title??raw.original_name??'')))<.68)continue;
-          const mediaType=raw.media_type==='tv'?'series':'movie';
-          if(!found.some(i=>i.id===Number(raw.id)&&i.mediaType===mediaType))found.push(await this.summaryToItem(raw,options.region,options.summaryOnly));
+      const words = [...new Set(normalized.split(" ").filter(word => word.length >= 5))]
+        .sort((a, b) => b.length - a.length).slice(0, 2);
+      if (normalized.includes(" ")) {
+        const fallbacks = await Promise.all(words.map(word => requestPage(1, word).catch(() => ({results: []}))));
+        for (const item of await summaries(fallbacks.flatMap(result => result.results ?? []))) {
+          if (searchRelevance(query, item) >= .68 && !found.has(titleKey(item))) found.set(titleKey(item), item);
         }
       }
     }
-    if((options.page??1)===1&&found.length<3&&options.query.trim().length>=5){
+    if((page === 1 || useLookahead) && found.size < 3 && query.trim().length >= 5){
       // A small encountered-title cache helps typos without mirroring TMDB or
       // inventing corrected titles. Never use cached availability as a fresh claim.
-      const cached=await this.db.select({payload:tmdbCache.payloadJson}).from(tmdbCache).where(and(like(tmdbCache.cacheKey,`title:%:${options.region}`),gt(tmdbCache.expiresAt,new Date()))).orderBy(desc(tmdbCache.updatedAt)).limit(300);
-      for(const row of cached){try{const parsed=contentItemSchema.safeParse(JSON.parse(row.payload));if(parsed.success&&Math.max(titleRelevance(options.query,parsed.data.title),titleRelevance(options.query,parsed.data.originalTitle??''))>=.68&&!found.some(i=>i.id===parsed.data.id&&i.mediaType===parsed.data.mediaType)){
-        const item=options.summaryOnly?{...parsed.data,availability:[]}:await this.getTitle(parsed.data.mediaType,parsed.data.id,options.region);
-        if(item)found.push(item);
-      }}catch{/* Invalid cached metadata is not a search result. */}}
+      const cached=await this.db.select({payload:tmdbCache.payloadJson}).from(tmdbCache).where(and(like(tmdbCache.cacheKey,`title:%:${region}`),gt(tmdbCache.expiresAt,new Date()))).orderBy(desc(tmdbCache.updatedAt)).limit(300).catch(() => []);
+      for (const row of cached) {
+        try {
+          const parsed = contentItemSchema.safeParse(JSON.parse(row.payload));
+          if (parsed.success && searchRelevance(query, parsed.data) >= .68 && !found.has(titleKey(parsed.data))) {
+            found.set(titleKey(parsed.data), {...parsed.data, availability: []});
+          }
+        } catch {/* Invalid cached metadata is not a search result. */}
+      }
     }
-    return rankSearch(options.query,found).slice(0,20);
+    const ranked = rankSearch(query, [...found.values()], aliasesFor);
+    if (useLookahead) {
+      // Only exact matches can move forward from page two. Keep other
+      // provider matches in the first-page pool, including opaque aliases.
+      const primaryKeys = new Set(primary.map(titleKey));
+      const deferred = new Set(lookahead
+        .filter(item => !primaryKeys.has(titleKey(item)) && searchRelevance(query, item, aliasesFor(item)) < .97)
+        .map(titleKey));
+      ranked.sort((a, b) => Number(deferred.has(titleKey(a))) - Number(deferred.has(titleKey(b))));
+    }
+    const start = useLookahead ? (page - 1) * 20 : 0;
+    const selected = ranked.slice(start, start + 20);
+    const totalPages = (second ?? first).total_pages ?? 0;
+    const searchedThrough = useLookahead && second ? 2 : page;
+    const hasMore = totalPages > searchedThrough || (useLookahead && ranked.length > start + 20);
+    if (summaryOnly) return {items: selected, hasMore};
+    await this.prefetchTitleCache(selected, region);
+    const items = await Promise.all(selected.map(async item => await this.getTitle(item.mediaType, item.id, region) ?? item));
+    return {items, hasMore};
   }
 
   async discover(options: DiscoverOptions): Promise<ContentItem[]> {
@@ -292,27 +390,36 @@ export class LiveTmdbRepository implements TmdbRepository {
   }
 
   private async loadTitle(mediaType: MediaType,id:number,region:string):Promise<ContentItem|null> {
-    const ownedProviderIds:number[]=[];
     const key = `title:${mediaType}:${id}:${region}`;
-    const cached = await this.readCache(key);
-    if (cached) {
-      const item = contentItemSchema.parse(cached);
-      const availability = await this.readCache(`availability:${mediaType}:${id}:${region}`);
-      if (availability && (mediaType !== 'series' || item.seasonCount !== undefined) && (item.releaseDate!==undefined || (item.year??9999)<new Date().getUTCFullYear())) {
-        const filled=await this.fillMissingOverview(item);
-        if(filled!==item)await this.writeCache(key,'metadata',filled,getConfig().TMDB_METADATA_CACHE_TTL_SECONDS);
-        return this.markOwned({ ...filled, availability: contentItemSchema.shape.availability.parse(availability) },ownedProviderIds);
+    // Older entries merged free and ad-supported offers into subscriptions.
+    const offersKey = `availability:v2:${mediaType}:${id}:${region}`;
+    const [metadata, offers] = await Promise.all([this.readCache(key), this.readCache(offersKey)]);
+    const cached = contentItemSchema.safeParse(metadata);
+    const cachedOffers = regionalAvailabilitySchema.safeParse(offers);
+    const path = `/${mediaType === "series" ? "tv" : "movie"}/${id}`;
+    if (cached.success && (mediaType !== "series" || cached.data.seasonCount !== undefined) &&
+      (cached.data.releaseDate !== undefined || (cached.data.year ?? 9999) < new Date().getUTCFullYear())) {
+      const [item, regional] = await Promise.all([
+        this.fillMissingOverview(cached.data),
+        cachedOffers.success ? cachedOffers.data : this.loadWatchOffers(path, region),
+      ]);
+      if (item !== cached.data) await this.writeCache(key, "metadata", item, getConfig().TMDB_METADATA_CACHE_TTL_SECONDS);
+      if (regional && !cachedOffers.success) {
+        await this.writeCache(offersKey, "availability", regional, getConfig().TMDB_AVAILABILITY_CACHE_TTL_SECONDS);
       }
+      return this.withRegionalOffers(item, regional);
     }
     try {
-      const path = `/${mediaType === "series" ? "tv" : "movie"}/${id}`;
       const detail = await this.request<Record<string, unknown>>(path, { append_to_response: "credits,keywords,watch/providers", language: "en-US" });
-      const item = await this.fillMissingOverview(this.detailToItem(detail, mediaType, region, ownedProviderIds));
+      const [item, regional] = await Promise.all([
+        this.fillMissingOverview(this.detailToItem(detail, mediaType)),
+        this.regionalOffers(detail["watch/providers"], region) ?? this.loadWatchOffers(path, region),
+      ]);
       await this.writeCaches([
         {key, kind:"metadata", payload:item, ttlSeconds:getConfig().TMDB_METADATA_CACHE_TTL_SECONDS},
-        {key:`availability:${mediaType}:${id}:${region}`, kind:"availability", payload:item.availability, ttlSeconds:getConfig().TMDB_AVAILABILITY_CACHE_TTL_SECONDS},
+        ...(regional ? [{key:offersKey, kind:"availability", payload:regional, ttlSeconds:getConfig().TMDB_AVAILABILITY_CACHE_TTL_SECONDS}] : []),
       ]);
-      return item;
+      return this.withRegionalOffers(item, regional);
     } catch (error) {
       if (error instanceof TmdbError && error.status === 404) return null;
       throw error;
@@ -365,24 +472,44 @@ export class LiveTmdbRepository implements TmdbRepository {
     });
   }
 
-  private detailToItem(value: Record<string, any>, mediaType: MediaType, region: string, ownedProviderIds: number[]): ContentItem {
-    const providerData = value["watch/providers"]?.results?.[region] ?? {};
-    const entries = [
-      ...(providerData.flatrate ?? []).map((p: any) => ({ ...p, access: "included" })),
-      ...(providerData.free ?? []).map((p: any) => ({ ...p, access: "included" })),
-      ...(providerData.ads ?? []).map((p: any) => ({ ...p, access: "included" })),
-      ...(providerData.rent ?? []).map((p: any) => ({ ...p, access: "rent" })),
-      ...(providerData.buy ?? []).map((p: any) => ({ ...p, access: "buy" })),
-    ];
-    const seen = new Set<string>();
-    const availability = entries.filter((p: any) => {
-      const key = `${p.provider_id}:${p.access}`;
-      if (seen.has(key)) return false;
-      seen.add(key); return true;
-    }).map((p: any) => ({
-      providerId: Number(p.provider_id), providerName: String(p.provider_name), logoUrl: this.image(p.logo_path, "w92"), access: p.access,
-      owned: ownedProviderIds.includes(Number(p.provider_id)),
-    }));
+  private async loadWatchOffers(path: string, region: string): Promise<RegionalAvailability | null> {
+    try {
+      return this.regionalOffers(await this.fetchRequest<unknown>(`${path}/watch/providers`, {}), region);
+    } catch {
+      return null;
+    }
+  }
+
+  private regionalOffers(payload: unknown, region: string): RegionalAvailability | null {
+    const envelope = z.object({results:z.record(z.string(), z.unknown())}).safeParse(payload);
+    if (!envelope.success) return null;
+    if (!Object.hasOwn(envelope.data.results, region)) return {availability:[]};
+    const regional = watchRegionSchema.safeParse(envelope.data.results[region]);
+    if (!regional.success) return null;
+    const availability = offerTypes.flatMap(([bucket, access]) => {
+      const offers = regional.data[bucket] ?? [];
+      const unique = new Map(offers.map(offer => [offer.provider_id, offer]));
+      return [...unique.values()].map(offer => ({
+        providerId: offer.provider_id,
+        providerName: offer.provider_name,
+        logoUrl: this.image(offer.logo_path, "w92"),
+        access,
+        owned: false,
+      }));
+    });
+    const link = regional.data.link;
+    return {availability, availabilityLink: link?.startsWith("https://") && URL.canParse(link) ? link : undefined};
+  }
+
+  private withRegionalOffers(item: ContentItem, regional: RegionalAvailability | null): ContentItem {
+    return {
+      ...item,
+      availabilityLink: undefined,
+      ...(regional ? {...regional, availabilityStatus:"reported" as const} : unavailable),
+    };
+  }
+
+  private detailToItem(value: Record<string, any>, mediaType: MediaType): ContentItem {
     const crew: Array<Record<string, unknown>> = value.credits?.crew ?? [];
     const keywords = value.keywords?.keywords ?? value.keywords?.results ?? [];
     return contentItemSchema.parse({
@@ -395,7 +522,7 @@ export class LiveTmdbRepository implements TmdbRepository {
       genres: (value.genres ?? []).map((g: any) => String(g.name)), genreIds: (value.genres ?? []).map((g: any) => Number(g.id)), moods: [],
       keywords: keywords.slice(0, 40).map((k: any) => String(k.name)), cast: (value.credits?.cast ?? []).slice(0, 8).map((c: any) => String(c.name)),
       director: (crew.find((c) => c.job === "Director")?.name as string | undefined) ?? null,
-      originalLanguage: typeof value.original_language === "string" ? value.original_language : null, availability,
+      originalLanguage: typeof value.original_language === "string" ? value.original_language : null, availability: [],
     });
   }
 
@@ -447,7 +574,7 @@ export class LiveTmdbRepository implements TmdbRepository {
 
   private async prefetchTitleCache(items:Array<{mediaType:MediaType;id:number}>,region:string){
     const now=Date.now();
-    const keys=[...new Set(items.filter(i=>Number.isInteger(i.id)&&i.id>0).flatMap(i=>[`title:${i.mediaType}:${i.id}:${region}`,`availability:${i.mediaType}:${i.id}:${region}`]))]
+    const keys=[...new Set(items.filter(i=>Number.isInteger(i.id)&&i.id>0).flatMap(i=>[`title:${i.mediaType}:${i.id}:${region}`,`availability:v2:${i.mediaType}:${i.id}:${region}`]))]
       .filter(key=>(this.memoryCache.get(key)?.expires??0)<=now);
     if(!keys.length)return;
     // One database round trip per candidate batch, rather than two per title.

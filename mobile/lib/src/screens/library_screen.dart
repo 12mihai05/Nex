@@ -38,7 +38,7 @@ bool libraryMatches(
   }
   if (providers != null &&
       !item.availability.any(
-        (a) => providers.contains(a.providerId) && a.access == 'included',
+        (a) => providers.contains(a.providerId) && a.isStreaming,
       )) {
     return false;
   }

@@ -2,8 +2,68 @@ import {readFile,readdir} from "node:fs/promises";
 import {createClient} from "@libsql/client";
 import {drizzle} from "drizzle-orm/libsql";
 import {it,expect,vi} from "vitest";
+import {like} from "drizzle-orm";
 import * as schema from "../src/db/schema.js";
 import {LiveTmdbRepository} from "../src/repositories/tmdb-repository.js";
+it("keeps all regional offer types and rechecks expired offers independently of metadata", async () => {
+  const client = createClient({url:":memory:"});
+  try {
+    for (const file of (await readdir(new URL("../drizzle/", import.meta.url))).filter(f => f.endsWith(".sql")).sort()) {
+      await client.executeMultiple((await readFile(new URL(`../drizzle/${file}`, import.meta.url), "utf8")).replaceAll("--> statement-breakpoint", ""));
+    }
+    const db = drizzle(client, {schema});
+    const provider = {provider_id: 8, provider_name: "Example streaming"};
+    const foreign = {provider_id: 9, provider_name: "Foreign streaming"};
+    const link = "https://www.themoviedb.org/movie/42/watch?locale=RO";
+    const detail = {
+      id: 42, title: "Shared metadata", release_date: "2020-01-01",
+      "watch/providers": {results: {
+        RO: {link, flatrate: [provider, provider], free: [provider], ads: [provider], rent: [provider], buy: [provider]},
+        GB: {flatrate: [foreign]},
+      }},
+    };
+    const fetcher = vi.fn<(url: URL) => Promise<Response>>(async () => Response.json(detail));
+    vi.stubGlobal("fetch", fetcher);
+    const catalog = new LiveTmdbRepository("synthetic-test-token", db);
+    const [owner, other] = await Promise.all([
+      catalog.getTitle("movie", 42, "RO", [8]),
+      catalog.getTitle("movie", 42, "RO", []),
+    ]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(owner).toMatchObject({availabilityStatus: "reported", availabilityLink: link});
+    expect(owner?.availability.map(({access, owned}) => [access, owned])).toEqual(
+      ["included", "free", "ads", "rent", "buy"].map(access => [access, true]),
+    );
+    expect(other?.availability.every(offer => !offer.owned)).toBe(true);
+    await expect(catalog.getTitle("movie", 42, "GB", [8])).resolves.toMatchObject({
+      availability: [{providerId: 9, owned: false}],
+    });
+    await expect(catalog.getTitle("movie", 42, "FR", [9])).resolves.toMatchObject({
+      availability: [], availabilityStatus: "reported",
+    });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+
+    await db.update(schema.tmdbCache).set({expiresAt: new Date(0)}).where(like(schema.tmdbCache.cacheKey, "availability:v2:%"));
+    // A new worker observes database expiry without waiting for memory cache expiry.
+    const fresh = new LiveTmdbRepository("synthetic-test-token", db);
+    fetcher.mockRejectedValueOnce(new DOMException("Timed out", "TimeoutError"));
+    await expect(fresh.getTitle("movie", 42, "RO", [8])).resolves.toMatchObject({
+      title: "Shared metadata", availability: [], availabilityStatus: "unavailable",
+    });
+    expect(fetcher.mock.lastCall?.[0].pathname).toBe("/3/movie/42/watch/providers");
+    fetcher.mockResolvedValueOnce(Response.json({results:{RO:{link, buy:[provider]}}}));
+    await expect(fresh.getTitle("movie", 42, "RO", [8])).resolves.toMatchObject({
+      availabilityStatus: "reported", availability: [{access: "buy", owned: true}],
+    });
+    const updated = await fresh.getTitle("movie", 42, "RO", []);
+    expect(updated?.availability).toHaveLength(1);
+    expect(updated?.availability[0]?.owned).toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(5);
+  } finally {
+    vi.unstubAllGlobals();
+    client.close();
+  }
+});
 it('keeps a full shelf batch warm and persists metadata plus availability in one write',async()=>{
  const client=createClient({url:':memory:'});
  try{

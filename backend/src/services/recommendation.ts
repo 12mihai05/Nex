@@ -1,4 +1,5 @@
 import type { ContentItem, FilterQuery, RankedContent, RecommendationEvidence, TasteSignal } from "../domain/types.js";
+import { isStreamingAccess } from "../domain/types.js";
 import { aggregateEvidence, evidenceWeight, titleDimensions } from "./taste.js";
 import { canonicalTrait, canonicalDimensionTrait, contentTraits, matchesGenre } from "./content-traits.js";
 import {canonicalConcept,conceptEvidence} from "./concepts.js";
@@ -62,8 +63,8 @@ function scoreUncached(item: ContentItem, query: FilterQuery, context: Recommend
   if (!exact && query.genres.length && !(query.genreMatch==="all"?query.genres.every((g) => item.genres.some(actual=>matchesGenre(g,actual))):query.genres.some((g) => item.genres.some(actual=>matchesGenre(g,actual))))) return null;
   if (!exact && query.maxRuntimeMinutes && (!item.runtimeMinutes || item.runtimeMinutes > query.maxRuntimeMinutes)) return null;
   if (!exact && query.minRuntimeMinutes && (!item.runtimeMinutes || item.runtimeMinutes < query.minRuntimeMinutes)) return null;
-  const included = item.availability.find((a) => a.access === "included" && context.ownedProviderIds.includes(a.providerId));
-  if (!exact && query.providerIds.length && !item.availability.some((a) => a.access === "included" && query.providerIds.includes(a.providerId))) return null;
+  const included = item.availability.find((a) => isStreamingAccess(a.access) && context.ownedProviderIds.includes(a.providerId));
+  if (!exact && query.providerIds.length && !item.availability.some((a) => isStreamingAccess(a.access) && query.providerIds.includes(a.providerId))) return null;
   if (!exact && query.availabilityScope === "owned_services" && context.ownedProviderIds.length && !included) return null;
   let score = 0; const evidence: RecommendationEvidence[] = [];
   const add = (code: string, label: string, weight: number) => { score += weight; evidence.push({ code, label, weight }); };
@@ -110,7 +111,12 @@ function scoreUncached(item: ContentItem, query: FilterQuery, context: Recommend
   const topic=query.keywords.find(k=>conceptEvidence(item,k));
   if(topic)add("session:concept",`the catalog ${conceptEvidence(item,topic)==="tag"?"tags relate":"premise relates"} to ${canonicalConcept(topic)}`,rankingWeights.session);
   if (!exact && query.excludedMoods.some((m) => keys.has(normalized(m)))) return null;
-  if (included) add("availability:owned", `included with ${included.providerName}`, rankingWeights.availability);
+  if (included) {
+    const label = included.access === "free" ? `free on ${included.providerName}`
+      : included.access === "ads" ? `available with ads on ${included.providerName}`
+      : `included with ${included.providerName}`;
+    add("availability:owned", label, rankingWeights.availability);
+  }
   else if (!exact) add("availability:unavailable", "no included availability confirmed on your services", rankingWeights.unavailable);
   const votes = item.voteCount ?? 0;
   const quality = ((item.rating ?? 6) * votes + 6 * 250) / (votes + 250) / 10;

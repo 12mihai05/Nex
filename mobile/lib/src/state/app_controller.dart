@@ -41,6 +41,8 @@ class AppState {
     this.chatMessages = const [],
     this.chatSessionId,
     this.searchResults = const [],
+    this.searchHasMore = false,
+    this.searchLoadingMore = false,
     this.reminderProgramIds = const {},
   });
   final bool authenticated,
@@ -63,6 +65,7 @@ class AppState {
   final Map<String, String> reactions;
   final List<ChatMessage> chatMessages;
   final List<ContentItem> searchResults;
+  final bool searchHasMore, searchLoadingMore;
   final List<ContentItem> onboardingFavorites;
 
   AppState copyWith({
@@ -93,6 +96,8 @@ class AppState {
     String? chatSessionId,
     bool clearChatSession = false,
     List<ContentItem>? searchResults,
+    bool? searchHasMore,
+    bool? searchLoadingMore,
     Set<String>? reminderProgramIds,
   }) => AppState(
     authenticated: authenticated ?? this.authenticated,
@@ -123,6 +128,8 @@ class AppState {
         ? null
         : chatSessionId ?? this.chatSessionId,
     searchResults: searchResults ?? this.searchResults,
+    searchHasMore: searchHasMore ?? this.searchHasMore,
+    searchLoadingMore: searchLoadingMore ?? this.searchLoadingMore,
     reminderProgramIds: reminderProgramIds ?? this.reminderProgramIds,
   );
 }
@@ -346,9 +353,7 @@ class AppController extends Notifier<AppState> {
             state.watched.contains(i.key) &&
             ['like', 'super_like'].contains(state.reactions[i.key]) &&
             i.availability.any(
-              (a) =>
-                  a.access == 'included' &&
-                  state.providers.contains(a.providerId),
+              (a) => a.isStreaming && state.providers.contains(a.providerId),
             ),
       )
       .toList();
@@ -359,9 +364,8 @@ class AppController extends Notifier<AppState> {
             'Grounded in your taste and services',
             [
               ..._freshDemo.where(
-                (item) => item.availability.any(
-                  (a) => a.owned && a.access == 'included',
-                ),
+                (item) =>
+                    item.availability.any((a) => a.owned && a.isStreaming),
               ),
             ],
           ),
@@ -833,11 +837,21 @@ class AppController extends Notifier<AppState> {
       .map((entry) => {'providerId': entry.key, 'providerName': entry.value})
       .toList();
 
+  String _searchQuery = '';
+  int _searchNextPage = 2;
+
   Future<void> search(String query) async {
     final ticket = ++_searchRequest;
-    if (query.trim().isEmpty) {
+    _searchQuery = query.trim();
+    _searchNextPage = 2;
+    state = state.copyWith(
+      searchResults: const [],
+      searchHasMore: false,
+      searchLoadingMore: false,
+      clearError: true,
+    );
+    if (_searchQuery.isEmpty) {
       _api.cancelSearch();
-      state = state.copyWith(searchResults: const [], clearError: true);
       return;
     }
     if (state.demoMode) {
@@ -856,15 +870,44 @@ class AppController extends Notifier<AppState> {
       return;
     }
     try {
-      final results = await _api.search(query);
+      final page = await _api.searchPage(_searchQuery, 1);
       if (ticket == _searchRequest) {
-        state = state.copyWith(searchResults: results, clearError: true);
+        state = state.copyWith(
+          searchResults: page.items,
+          searchHasMore: page.hasMore,
+          clearError: true,
+        );
       }
     } catch (error) {
       if (ticket == _searchRequest) {
         state = state.copyWith(error: readableApiError(error));
       }
     }
+  }
+
+  Future<String?> loadMoreSearch() async {
+    if (!state.searchHasMore || state.searchLoadingMore) return null;
+    final ticket = _searchRequest;
+    state = state.copyWith(searchLoadingMore: true);
+    try {
+      final page = await _api.searchPage(_searchQuery, _searchNextPage);
+      if (ticket != _searchRequest) return null;
+      final seen = state.searchResults.map((item) => item.key).toSet();
+      _searchNextPage++;
+      state = state.copyWith(
+        searchResults: [
+          ...state.searchResults,
+          ...page.items.where((item) => seen.add(item.key)),
+        ],
+        searchHasMore: page.hasMore,
+        searchLoadingMore: false,
+      );
+    } catch (error) {
+      if (ticket != _searchRequest) return null;
+      state = state.copyWith(searchLoadingMore: false);
+      return readableApiError(error);
+    }
+    return null;
   }
 
   int _mutationEpoch = 0, _mutationRevision = 0, _tasteRevision = 0;
@@ -1144,7 +1187,7 @@ class AppController extends Notifier<AppState> {
                 (allServices ||
                     item.availability.any(
                       (a) =>
-                          a.access == 'included' &&
+                          a.isStreaming &&
                           state.providers.contains(a.providerId),
                     )),
           )
@@ -1361,7 +1404,7 @@ class AppController extends Notifier<AppState> {
               state.reactions[item.key] != 'dislike' &&
               item.availability.any(
                 (a) =>
-                    a.access == 'included' &&
+                    a.isStreaming &&
                     (providers ?? state.providers).contains(a.providerId),
               ) &&
               (maxMinutes == null ||

@@ -2,17 +2,24 @@ import {it,expect,vi} from 'vitest';
 import {createClient} from '@libsql/client';
 import {drizzle} from 'drizzle-orm/libsql';
 import {migrate} from 'drizzle-orm/libsql/migrator';
+import {readMigrationFiles} from 'drizzle-orm/migrator';
 import {eq} from 'drizzle-orm';
 import * as schema from '../src/db/schema.js';
 import {calendarDay,movieReleases,seriesReleases,releaseDate,type ReleaseInfo} from '../src/domain/releases.js';
-import {ReleaseTracking,eligibleReleases} from '../src/services/release-tracking.js';
+import {ReleaseTracking,eligibleReleases,movieAlerts} from '../src/services/release-tracking.js';
 import {FixtureTmdbRepository,LiveTmdbRepository} from '../src/repositories/tmdb-repository.js';
 import {scoreCandidate} from '../src/services/recommendation.js';
 import {filterQuerySchema} from '../src/domain/types.js';
 import {fixtureCatalog} from '../src/fixtures/catalog.js';
 import {EpgService} from '../src/services/epg/service.js';
 
-async function database(){const client=createClient({url:':memory:'});await client.execute('PRAGMA foreign_keys=ON');const db=drizzle(client,{schema});await migrate(db,{migrationsFolder:new URL('../drizzle',import.meta.url).pathname.replace(/^\/(\w:)/,'$1')});return {client,db};}
+const migrationsFolder=new URL('../drizzle',import.meta.url).pathname.replace(/^\/(\w:)/,'$1');
+async function database(){const client=createClient({url:':memory:'});await client.execute('PRAGMA foreign_keys=ON');const db=drizzle(client,{schema});await migrate(db,{migrationsFolder});return {client,db};}
+
+const day=(date:string)=>new Date(`${date}T12:00:00Z`);
+const movieRelease=(kind:'cinema'|'digital',date:string,key=`${kind}:RO`):ReleaseInfo['releases'][number]=>({
+  key,kind,date,season:null,country:'RO',reissue:key.includes(':reissue:'),
+});
 it('preserves date-only values, rejects impossible dates and uses viewer day',()=>{
   expect(releaseDate('2027-02-30')).toBeNull();expect(releaseDate('')).toBeNull();expect(releaseDate('2028-02-29T00:00:00Z')).toBe('2028-02-29');
   expect(calendarDay(new Date('2026-10-10T22:30:00Z'),'Europe/Bucharest')).toBe('2026-10-11');
@@ -29,6 +36,20 @@ it('postponements, baseline and expiry prevent premature or stale alerts',()=>{
   expect(eligibleReleases(info,'season',[],'2026-10-18')).toEqual([]);
   expect(eligibleReleases(info,'season',[],'2026-10-11')).toHaveLength(1);
 });
+it('distinguishes marked or clearly separated cinema returns from opening-week dates',()=>{
+  const data={results:[{iso_3166_1:'RO',release_dates:[
+    {type:2,release_date:'2030-01-03'},
+    {type:3,release_date:'2030-01-05'},
+    {type:3,release_date:'2030-01-06'},
+    {type:3,release_date:'2030-05-01',note:'Re-release'},
+    {type:3,release_date:'2030-05-01',note:'Re-release'},
+    {type:3,release_date:'2032-04-15'},
+    {type:3,release_date:'2032-04-17'},
+  ]}]};
+  expect(movieReleases(data,'RO').map(r=>[r.date,r.reissue??false])).toEqual([
+    ['2030-01-03',false],['2030-05-01',true],['2032-04-15',true],
+  ]);
+});
 it('a subscribed cinema return notifies once without replaying the old premiere',async()=>{
   const {client,db}=await database();
   const info:ReleaseInfo={title:'Fight Club',releases:[
@@ -44,6 +65,113 @@ it('a subscribed cinema return notifies once without replaying the old premiere'
     expect((await tracking.sync(new Date('2030-11-23T12:00:00Z'))).created).toBe(1);
     expect((await tracking.sync(new Date('2030-11-23T13:00:00Z'))).created).toBe(0);
     expect((await tracking.inbox('return-user','RO')).items[0]!.body).toContain('Back in cinemas');
+  }finally{client.close();}
+});
+it('retains announced cinema dates and retires each delivered event across concurrent syncs and deleted inbox items',async()=>{
+  const {client,db}=await database();
+  const premiere=movieRelease('cinema','2030-01-03');
+  const digital=movieRelease('digital','2030-02-01');
+  const firstReturn=movieRelease('cinema','2030-03-01','cinema:RO:reissue:2030-03-01');
+  const nextReturn=movieRelease('cinema','2030-04-01','cinema:RO:reissue:2030-04-01');
+  const info:ReleaseInfo={title:'A movie',releases:[premiere,digital,firstReturn,nextReturn]};
+  const lookup=vi.fn(async()=>info);
+  const tracking=new ReleaseTracking(Object.assign(new FixtureTmdbRepository(),{releases:lookup}),db);
+  try{
+    await db.insert(schema.user).values({id:'u',name:'Test',email:'release@example.test'});
+    await db.insert(schema.profiles).values({userId:'u',country:'RO'});
+    await tracking.follow('u','movie',42,'cinema','RO',true,day('2030-01-01'));
+    await tracking.follow('u','movie',42,'digital','RO',true,day('2030-01-01'));
+    const overlapping=await Promise.all([tracking.sync(day('2030-01-03')),tracking.sync(day('2030-01-03'))]);
+    expect(overlapping.reduce((sum,result)=>sum+result.created,0)).toBe(1);
+    const notification=(await tracking.inbox('u','RO')).items[0]!;
+    await tracking.acknowledge('u',[notification.id],'popup');
+    await db.delete(schema.releaseNotifications).where(eq(schema.releaseNotifications.id,notification.id));
+    expect((await tracking.sync(day('2030-01-04'))).created).toBe(0);
+    expect((await tracking.sync(day('2030-02-01'))).created).toBe(1);
+    expect(movieAlerts(info,await tracking.list('u'),'2030-02-01')).toEqual([
+      {kind:'cinema',enabled:true,actionable:true,allowUnknown:false},
+      {kind:'digital',enabled:false,actionable:false,allowUnknown:false},
+    ]);
+    firstReturn.alertEligible=false;
+    expect((await tracking.sync(day('2030-03-01'))).created).toBe(0);
+    firstReturn.alertEligible=true;
+    expect((await tracking.sync(day('2030-03-02'))).created).toBe(1);
+    nextReturn.alertEligible=false;
+    expect((await tracking.sync(day('2030-04-01'))).created).toBe(0);
+    expect((await tracking.sync(day('2030-04-09'))).created).toBe(0);
+    lookup.mockClear();
+    expect((await tracking.sync(day('2030-04-10'))).checked).toBe(0);
+    expect(lookup).not.toHaveBeenCalled();
+    expect((await tracking.inbox('u','RO')).items.map(item=>item.eventKey)).toEqual([firstReturn.key,digital.key]);
+    expect((await tracking.list('u')).every(row=>row.fulfilled&&!row.enabled)).toBe(true);
+
+    const later=movieRelease('cinema','2030-05-01','cinema:RO:reissue:2030-05-01');
+    info.releases.push(later);
+    expect(movieAlerts(info,await tracking.list('u'),'2030-04-10')[0]).toMatchObject({enabled:false,actionable:true});
+    await tracking.follow('u','movie',42,'cinema','RO',true,day('2030-04-10'));
+    later.date='2030-05-15';
+    expect((await tracking.sync(day('2030-05-01'))).created).toBe(0);
+    expect((await tracking.sync(day('2030-05-15'))).created).toBe(1);
+    expect((await tracking.list('u')).every(row=>row.fulfilled&&!row.enabled)).toBe(true);
+  }finally{client.close();}
+});
+it('migrates inbox evidence before independently retiring digital alerts and checking known cinema returns',async()=>{
+  const client=createClient({url:':memory:'});
+  const db=drizzle(client,{schema});
+  const migrations=readMigrationFiles({migrationsFolder});
+  const fulfillment=migrations.pop()!;
+  try{
+    await client.batch(migrations.flatMap(migration=>migration.sql),'write');
+    await db.insert(schema.user).values({id:'u',name:'Test',email:'legacy@example.test'});
+    await db.insert(schema.profiles).values({userId:'u',country:'RO'});
+    for(const kind of ['cinema','digital','paused-digital'] as const){
+      const eventKind=kind==='cinema'?'cinema':'digital';
+      await client.execute({
+        sql:"INSERT INTO release_subscriptions(id,user_id,media_type,tmdb_id,kind,country,enabled,initialized) VALUES(?,'u','movie',?,?,'RO',?,1)",
+        args:[kind,kind==='paused-digital'?43:42,eventKind,kind==='paused-digital'?0:1],
+      });
+      await db.insert(schema.releaseNotifications).values({
+        id:kind,subscriptionId:kind,userId:'u',eventKey:`${eventKind}:RO`,country:'RO',mediaType:'movie',
+        tmdbId:kind==='paused-digital'?43:42,title:'A movie',body:'Delivered',releaseDate:'2030-01-01',
+      });
+    }
+    await client.batch(fulfillment.sql,'write');
+    const legacy=await db.select().from(schema.releaseSubscriptions);
+    expect(legacy.find(row=>row.id==='digital')).toMatchObject({enabled:false,fulfilled:true,deliveredJson:'["digital:RO"]'});
+    expect(legacy.find(row=>row.id==='paused-digital')).toMatchObject({enabled:false,fulfilled:false,deliveredJson:'["digital:RO"]'});
+    await db.delete(schema.releaseNotifications);
+    const info={title:'A movie',releases:[movieRelease('cinema','2030-01-02'),movieRelease('cinema','2030-02-01','cinema:RO:reissue:2030-02-01')]};
+    const lookup=vi.fn(async()=>info);
+    const tracking=new ReleaseTracking(Object.assign(new FixtureTmdbRepository(),{releases:lookup}),db);
+    expect((await tracking.sync(day('2030-01-02'))).created).toBe(0);
+    expect((await tracking.sync(day('2030-02-01'))).created).toBe(1);
+    lookup.mockClear();
+    expect((await tracking.sync(day('2030-02-02'))).checked).toBe(0);
+    expect(lookup).not.toHaveBeenCalled();
+  }finally{client.close();}
+});
+it('rejects a stale sync after pausing and re-enabling while the provider request was in flight',async()=>{
+  const {client,db}=await database();
+  const info={title:'A movie',releases:[movieRelease('cinema','2030-01-03')]};
+  const lookup=vi.fn(async()=>info);
+  const tracking=new ReleaseTracking(Object.assign(new FixtureTmdbRepository(),{releases:lookup}),db);
+  try{
+    await db.insert(schema.user).values({id:'u',name:'Test',email:'pause@example.test'});
+    await db.insert(schema.profiles).values({userId:'u',country:'RO'});
+    await tracking.follow('u','movie',42,'cinema','RO',true,day('2030-01-01'));
+    let started!:()=>void;
+    let respond!:(value:ReleaseInfo)=>void;
+    const requestStarted=new Promise<void>(resolve=>{started=resolve;});
+    const response=new Promise<ReleaseInfo>(resolve=>{respond=resolve;});
+    lookup.mockImplementationOnce(()=>{started();return response;});
+    const oldSync=tracking.sync(day('2030-01-03'));
+    await requestStarted;
+    await tracking.follow('u','movie',42,'cinema','RO',false);
+    await tracking.follow('u','movie',42,'cinema','RO',true,day('2030-01-03'));
+    respond(info);
+    expect((await oldSync).created).toBe(0);
+    expect((await tracking.sync(day('2030-01-03'))).created).toBe(0);
+    expect((await tracking.list('u'))[0]).toMatchObject({enabled:true,fulfilled:false});
   }finally{client.close();}
 });
 it('unreleased content is searchable but not a normal recommendation',()=>{
@@ -92,6 +220,9 @@ it('inbox baselines Seen series, deduplicates and isolates users, read state and
     await tracked.setAuto('a',false);
     info={...info,releases:[...info.releases,{key:'season:3',kind:'season',date:'2030-01-03',season:3,country:null}]};
     expect((await tracked.sync(new Date('2030-01-03T12:00:00Z'))).created).toBe(0);
+    await tracked.setAuto('a',true);
+    expect((await tracked.sync(day('2030-01-04'))).created).toBe(1);
+    expect((await tracked.list('a'))[0]).toMatchObject({enabled:true,fulfilled:false});
     await db.delete(schema.user).where(eq(schema.user.id,'a'));
     expect(await db.select().from(schema.releaseNotifications)).toHaveLength(0);
     expect(await db.select().from(schema.releaseSubscriptions)).toHaveLength(0);
