@@ -41,7 +41,6 @@ class CatalogFilterSheet extends StatefulWidget {
     this.watchStatus = 'new',
     this.services = const {},
     this.providers,
-    this.onUpcoming,
     this.libraryMode = false,
   });
   final String type;
@@ -50,7 +49,6 @@ class CatalogFilterSheet extends StatefulWidget {
   final String watchStatus;
   final Map<int, String> services;
   final Set<int>? providers;
-  final VoidCallback? onUpcoming;
   final bool libraryMode;
   @override
   State<CatalogFilterSheet> createState() => _CatalogFilterSheetState();
@@ -100,24 +98,6 @@ class _CatalogFilterSheetState extends State<CatalogFilterSheet> {
           children: [
             Text('Filters', style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 20),
-            if (widget.onUpcoming != null) ...[
-              Card(
-                margin: EdgeInsets.zero,
-                child: ListTile(
-                  leading: const Icon(Icons.event_outlined),
-                  title: const Text('Upcoming in cinemas'),
-                  subtitle: const Text(
-                    'Browse listed cinema dates for your country.',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () {
-                    Navigator.pop(context);
-                    widget.onUpcoming!();
-                  },
-                ),
-              ),
-              const SizedBox(height: 24),
-            ],
             DropdownButtonFormField<String>(
               borderRadius: BorderRadius.circular(22),
               dropdownColor: Theme.of(context).cardTheme.color,

@@ -8,14 +8,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nex/src/core/theme.dart';
 import 'package:nex/src/data/demo_data.dart';
 import 'package:nex/src/screens/auth_screen.dart';
 import 'package:nex/src/screens/onboarding_screen.dart';
 import 'package:nex/src/screens/home_shell.dart';
-import 'package:nex/src/screens/tv_screen.dart';
 import 'package:nex/src/screens/browse_screen.dart';
-import 'package:nex/src/screens/chat_screen.dart';
+import 'package:nex/src/screens/notifications_screen.dart';
 import 'package:nex/src/screens/search_screen.dart';
 import 'package:nex/src/screens/profile_screen.dart';
 import 'package:nex/src/screens/settings_screen.dart';
@@ -39,6 +39,7 @@ void main() {
       'major screens render: $variant',
       (tester) async {
         FlutterSecureStorage.setMockInitialValues({});
+        SharedPreferences.setMockInitialValues({});
         final cache = await Directory('build/verification/cache')
             .create(recursive: true);
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -76,10 +77,9 @@ void main() {
           '/': const AuthScreen(),
           '/onboarding': const OnboardingScreen(),
           '/home': const HomeShell(),
-          '/tv': const TvScreen(),
           '/catalog': const BrowseScreen(),
-          '/chat': const ChatScreen(),
           '/search': const SearchScreen(),
+          '/notifications': const NotificationsScreen(),
           '/profile': const ProfileScreen(),
           '/settings': const SettingsScreen(),
           '/taste': const TasteScreen(),
@@ -169,13 +169,26 @@ void main() {
           if (path == '/home') {
             await tester.tap(find.byTooltip('Pick for me'));
             await capture('pick-controls');
-            await tester.ensureVisible(find.text('Make the pick'));
-            await tester.tap(find.text('Make the pick'));
+            final makePick = find.text('Make the pick').hitTestable();
+            if (makePick.evaluate().isEmpty) {
+              await tester.scrollUntilVisible(
+                find.text('Make the pick'),
+                100,
+                scrollable: find
+                    .descendant(
+                      of: find.byType(BottomSheet),
+                      matching: find.byType(Scrollable),
+                    )
+                    .first,
+              );
+            }
+            await tester.tap(makePick);
             await capture('pick-result');
             Navigator.of(tester.element(find.text('Another one'))).pop();
             await tester.pump(const Duration(milliseconds: 400));
-          }
-          if (path == '/tv') {
+
+            await tester.tap(find.text('TV Guide').hitTestable());
+            await capture('tv-guide');
             await tester.tap(find.text('Interstellar').hitTestable().first);
             await capture('reminder-controls');
             Navigator.of(tester.element(find.byType(BottomSheet))).pop();
@@ -185,7 +198,19 @@ void main() {
               find.byTooltip('Favourite channel').hitTestable().first,
             );
             await capture('tv-favorite');
-            await capture('tv-guide');
+
+            await tester.tap(find.byTooltip('Open Chat'));
+            await capture('chat');
+            await tester.tap(find.byTooltip('Expand Chat'));
+            await capture('chat-expanded');
+            await tester.tap(find.byTooltip('Close Chat'));
+            await tester.pump(const Duration(milliseconds: 400));
+            await tester.tap(find.byTooltip('Back to Home'));
+            await tester.pump(const Duration(milliseconds: 400));
+            await tester.tap(find.text('Coming to cinemas').hitTestable());
+            await capture('cinemas');
+            await tester.tap(find.byTooltip('Back to Home'));
+            await tester.pump(const Duration(milliseconds: 400));
           }
           if (path == '/catalog') {
             await tester.tap(find.text('Filters'));

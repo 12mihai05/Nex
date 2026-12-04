@@ -7,6 +7,7 @@ import 'package:nex/src/core/router.dart';
 import 'package:nex/src/screens/chat_screen.dart';
 import 'package:nex/src/screens/detail_screen.dart';
 import 'package:nex/src/screens/tv_guide_screen.dart';
+import 'package:nex/src/screens/upcoming_movies.dart';
 import 'package:nex/src/state/app_controller.dart';
 import 'package:nex/src/widgets/content_card.dart';
 
@@ -32,13 +33,23 @@ Future<void> verifyHomeNavigation(WidgetTester tester) async {
   expect(find.byTooltip('Notifications'), findsOneWidget);
   expect(find.byTooltip('Profile'), findsOneWidget);
   expect(find.byTooltip('Search'), findsOneWidget);
-  expect(find.text('Streaming'), findsOneWidget);
+  expect(find.widgetWithText(AppBar, 'Nex'), findsOneWidget);
   expect(find.byType(NavigationBar), findsNothing);
+  expect(find.byType(SegmentedButton<bool>), findsNothing);
+  await tester.tap(find.text('Coming to cinemas').hitTestable());
+  await tester.pumpAndSettle();
+  expect(find.byType(UpcomingMovies), findsOneWidget);
+  expect(find.widgetWithText(AppBar, 'Coming to cinemas'), findsOneWidget);
+  expect(find.text('Romania'), findsOneWidget);
+  await tester.tap(find.byTooltip('Back to Home'));
+  await tester.pumpAndSettle();
+  expect(find.widgetWithText(AppBar, 'Nex'), findsOneWidget);
 
-  await tester.tap(find.text('TV'));
+  await tester.tap(find.text('TV Guide').hitTestable());
   await tester.pumpAndSettle();
   final guide = find.byType(TvGuideScreen);
   expect(tester.widget<TvGuideScreen>(guide).active, isTrue);
+  expect(find.widgetWithText(AppBar, 'TV Guide'), findsOneWidget);
   await tester.tap(find.byTooltip('Open Chat'));
   await tester.pumpAndSettle();
   expect(tester.widget<TvGuideScreen>(guide).active, isFalse);
@@ -79,17 +90,18 @@ Future<void> verifyHomeNavigation(WidgetTester tester) async {
   expect(sheet, findsNothing);
   await tester.binding.handlePopRoute();
   await tester.pumpAndSettle();
-  expect(
-    tester
-        .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
-        .selected,
-    {false},
-  );
+  expect(find.widgetWithText(AppBar, 'Nex'), findsOneWidget);
 
   router.go('/chat');
   await tester.pumpAndSettle();
   expect(sheet, findsOneWidget);
   await tester.tap(find.byTooltip('Close Chat'));
+  await tester.pumpAndSettle();
+  expect(router.routeInformationProvider.value.uri.toString(), '/home');
+  router.go('/cinemas');
+  await tester.pumpAndSettle();
+  expect(find.byType(UpcomingMovies), findsOneWidget);
+  await tester.binding.handlePopRoute();
   await tester.pumpAndSettle();
   expect(router.routeInformationProvider.value.uri.toString(), '/home');
   router.go('/channels');

@@ -13,22 +13,22 @@ class NexTopBar extends StatelessWidget implements PreferredSizeWidget {
     this.showProfile = true,
     this.showMark = true,
     this.automaticallyImplyLeading = true,
-    this.bottom,
+    this.leading,
   });
   final String title;
   final List<Widget> extraActions;
   final bool showSearch;
   final bool showNotifications;
   final bool showProfile, showMark, automaticallyImplyLeading;
-  final PreferredSizeWidget? bottom;
+  final Widget? leading;
   @override
-  Size get preferredSize =>
-      Size.fromHeight(64 + (bottom?.preferredSize.height ?? 0));
+  Size get preferredSize => const Size.fromHeight(64);
   @override
   Widget build(BuildContext context) => AppBar(
-    toolbarHeight: bottom == null ? null : 64,
+    toolbarHeight: leading == null ? null : 64,
+    leading: leading,
     automaticallyImplyLeading: automaticallyImplyLeading,
-    titleSpacing: 20,
+    titleSpacing: leading == null ? 20 : 6,
     backgroundColor: Colors.transparent,
     scrolledUnderElevation: 0,
     title: Row(
@@ -38,10 +38,10 @@ class NexTopBar extends StatelessWidget implements PreferredSizeWidget {
         Flexible(
           child: Text(
             title,
-            maxLines: 1,
+            maxLines: leading == null ? 1 : 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 25,
+            style: TextStyle(
+              fontSize: leading == null ? 25 : 20,
               fontWeight: FontWeight.w800,
               letterSpacing: -1,
             ),
@@ -74,6 +74,5 @@ class NexTopBar extends StatelessWidget implements PreferredSizeWidget {
         ),
       const SizedBox(width: 10),
     ],
-    bottom: bottom,
   );
 }

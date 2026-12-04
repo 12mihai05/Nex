@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'browse_screen.dart';
 import 'chat_screen.dart';
 import 'tv_screen.dart';
+import 'upcoming_movies.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -12,9 +13,16 @@ import '../widgets/top_bar.dart';
 
 import 'package:go_router/go_router.dart';
 
+enum _HomeSurface { home, tv, cinemas }
+
 class HomeShell extends ConsumerStatefulWidget {
-  const HomeShell({super.key, this.openTv = false, this.openChat = false});
-  final bool openTv, openChat;
+  const HomeShell({
+    super.key,
+    this.openTv = false,
+    this.openCinemas = false,
+    this.openChat = false,
+  });
+  final bool openTv, openCinemas, openChat;
   @override
   ConsumerState<HomeShell> createState() => _HomeShellState();
 }
@@ -23,10 +31,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   static const _launcherClearance = 76.0;
   var _draft = TextEditingValue.empty;
   final _chatScroll = PageStorageBucket();
-  LocalHistoryEntry? _tvHistory;
+  LocalHistoryEntry? _surfaceHistory;
+  var _surface = _HomeSurface.home;
   bool _chatOpen = false;
+  bool _visitedCinemas = false;
 
-  bool get _showTv => _tvHistory != null;
+  bool get _isHome => _surface == _HomeSurface.home;
 
   @override
   void initState() {
@@ -48,6 +58,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   void didUpdateWidget(HomeShell oldWidget) {
     super.didUpdateWidget(oldWidget);
     if ((!oldWidget.openTv && widget.openTv) ||
+        (!oldWidget.openCinemas && widget.openCinemas) ||
         (!oldWidget.openChat && widget.openChat)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _openRequestedSurface();
@@ -56,7 +67,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   }
 
   void _openRequestedSurface() {
-    if (widget.openTv) _switchTv(true);
+    if (widget.openCinemas) {
+      _show(_HomeSurface.cinemas);
+    } else if (widget.openTv) {
+      _show(_HomeSurface.tv);
+    }
     if (widget.openChat) _openChat();
   }
 
@@ -64,29 +79,37 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     // Let the modal or local Navigator history finish popping before
     // replacing a deep-link query. The Home page keeps the same route key.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && (widget.openTv || widget.openChat)) {
+      if (mounted && (widget.openTv || widget.openCinemas || widget.openChat)) {
         context.replace('/home');
       }
     });
   }
 
-  void _switchTv(bool showTv) {
-    if (showTv == _showTv) return;
+  void _show(_HomeSurface surface) {
+    if (surface == _surface) return;
     FocusScope.of(context).unfocus();
-    if (!showTv) {
-      _tvHistory!.remove();
+    if (surface == _HomeSurface.home) {
+      _surfaceHistory?.remove();
       return;
     }
+    setState(() {
+      _surface = surface;
+      if (surface == _HomeSurface.cinemas) _visitedCinemas = true;
+    });
+    if (_surfaceHistory != null) return;
     final history = LocalHistoryEntry(
       impliesAppBarDismissal: false,
       onRemove: () {
-        if (!mounted || _tvHistory == null) return;
-        setState(() => _tvHistory = null);
+        if (!mounted || _surfaceHistory == null) return;
+        setState(() {
+          _surfaceHistory = null;
+          _surface = _HomeSurface.home;
+        });
         ref.read(appControllerProvider.notifier).refreshIfStale();
-        if (widget.openTv) _clearEntryRoute();
+        if (widget.openTv || widget.openCinemas) _clearEntryRoute();
       },
     );
-    setState(() => _tvHistory = history);
+    _surfaceHistory = history;
     ModalRoute.of(context)!.addLocalHistoryEntry(history);
   }
 
@@ -140,75 +163,122 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
   @override
   void dispose() {
-    _tvHistory = null;
+    _surfaceHistory = null;
     ReleaseNotificationService.instance.stop();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    resizeToAvoidBottomInset: false,
-    appBar: NexTopBar(
-      automaticallyImplyLeading: false,
-      bottom: PreferredSize(
-        preferredSize: const Size.fromHeight(55),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 7),
-          child: SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(
-                value: false,
-                icon: Icon(Icons.movie_filter_outlined, size: 18),
-                label: Text('Streaming'),
+  Widget build(BuildContext context) {
+    final visible = !_chatOpen && (ModalRoute.isCurrentOf(context) ?? true);
+    return Scaffold(
+      resizeToAvoidBottomInset: false,
+      appBar: NexTopBar(
+        automaticallyImplyLeading: false,
+        title: switch (_surface) {
+          _HomeSurface.home => 'Nex',
+          _HomeSurface.tv => 'TV Guide',
+          _HomeSurface.cinemas => 'Coming to cinemas',
+        },
+        showMark: _isHome,
+        showSearch: _isHome,
+        showNotifications: true,
+        leading: _isHome
+            ? null
+            : IconButton(
+                tooltip: 'Back to Home',
+                icon: const BackButtonIcon(),
+                onPressed: () => _show(_HomeSurface.home),
               ),
-              ButtonSegment(
-                value: true,
-                icon: Icon(Icons.live_tv_outlined, size: 18),
-                label: Text('TV'),
+      ),
+      body: Builder(
+        builder: (context) => MediaQuery.removeViewInsets(
+          context: context,
+          removeBottom: true,
+          child: IndexedStack(
+            index: _surface.index,
+            children: [
+              TickerMode(
+                enabled: _isHome && visible,
+                child: BrowseScreen(
+                  showHeader: false,
+                  bottomClearance: _launcherClearance,
+                  secondaryActions: _HomeLinks(
+                    onTv: () => _show(_HomeSurface.tv),
+                    onCinemas: () => _show(_HomeSurface.cinemas),
+                  ),
+                ),
               ),
+              TickerMode(
+                enabled: _surface == _HomeSurface.tv && visible,
+                child: TvScreen(
+                  showHeader: false,
+                  bottomClearance: _launcherClearance,
+                  active: _surface == _HomeSurface.tv && visible,
+                ),
+              ),
+              if (_visitedCinemas)
+                TickerMode(
+                  enabled: _surface == _HomeSurface.cinemas && visible,
+                  child: UpcomingMovies(
+                    key: ValueKey(
+                      ref.watch(
+                        appControllerProvider.select((state) => state.country),
+                      ),
+                    ),
+                    active: _surface == _HomeSurface.cinemas && visible,
+                    showHeading: false,
+                    bottomClearance: _launcherClearance,
+                  ),
+                ),
             ],
-            selected: {_showTv},
-            showSelectedIcon: false,
-            expandedInsets: EdgeInsets.zero,
-            onSelectionChanged: (selection) => _switchTv(selection.single),
           ),
         ),
       ),
-    ),
-    body: Builder(
-      builder: (context) => MediaQuery.removeViewInsets(
-        context: context,
-        removeBottom: true,
-        child: IndexedStack(
-          index: _showTv ? 1 : 0,
-          children: [
-            TickerMode(
-              enabled: !_showTv && !_chatOpen,
-              child: const BrowseScreen(
-                showHeader: false,
-                bottomClearance: _launcherClearance,
-              ),
-            ),
-            TickerMode(
-              enabled: _showTv && !_chatOpen,
-              child: TvScreen(
-                showHeader: false,
-                bottomClearance: _launcherClearance,
-                active:
-                    _showTv &&
-                    !_chatOpen &&
-                    (ModalRoute.isCurrentOf(context) ?? true),
-              ),
-            ),
-          ],
-        ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _openChat,
+        tooltip: 'Open Chat',
+        icon: const Icon(Icons.chat_bubble_outline),
+        label: const Text('Chat'),
       ),
-    ),
-    floatingActionButton: FloatingActionButton.extended(
-      onPressed: _openChat,
-      tooltip: 'Open Chat',
-      icon: const Icon(Icons.chat_bubble_outline),
-      label: const Text('Chat'),
-    ),
-  );
+    );
+  }
+}
+
+class _HomeLinks extends StatelessWidget {
+  const _HomeLinks({required this.onTv, required this.onCinemas});
+  final VoidCallback onTv, onCinemas;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final style = TextButton.styleFrom(
+      foregroundColor: theme.colorScheme.onSurfaceVariant,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      iconSize: 16,
+      textStyle: theme.textTheme.labelMedium?.copyWith(
+        fontWeight: FontWeight.w600,
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Wrap(
+        spacing: 4,
+        children: [
+          TextButton.icon(
+            style: style,
+            onPressed: onTv,
+            icon: const Icon(Icons.live_tv_outlined),
+            label: const Text('TV Guide'),
+          ),
+          TextButton.icon(
+            style: style,
+            onPressed: onCinemas,
+            icon: const Icon(Icons.event_outlined),
+            label: const Text('Coming to cinemas'),
+          ),
+        ],
+      ),
+    );
+  }
 }

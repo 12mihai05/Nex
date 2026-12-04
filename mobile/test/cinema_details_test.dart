@@ -50,6 +50,7 @@ class CinemaApi extends ReleaseApi {
 
 void main() {
   final visual = Platform.environment['NEX_VISUAL_QA'] == '1';
+  if (visual) LiveTestWidgetsFlutterBinding();
   testWidgets(
     'current cinema copy is natural and a sole foreign dub is identified',
     (tester) async {
@@ -82,7 +83,6 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
-  if (visual) LiveTestWidgetsFlutterBinding();
   for (final dark in [false, true]) {
     for (final scale in [1.0, 1.6]) {
       testWidgets(
