@@ -29,7 +29,7 @@ import { catalogFilterSchema, filteredCatalog } from "./services/filtered-catalo
 import { createEpgProvider } from "./services/epg/provider.js";
 import { getDatabase } from "./db/client.js";
 import {calendarDay} from './domain/releases.js';
-import {ReleaseTracking} from './services/release-tracking.js';
+import {ReleaseTracking,movieAlerts} from './services/release-tracking.js';
 import {
   chatBodySchema, feedbackBodySchema, onboardingBodySchema, recommendBodySchema, reminderBodySchema, searchQuerySchema,
   settingsBodySchema, surpriseBodySchema, tasteBodySchema, titleActionSchema, titleParamsSchema,
@@ -117,8 +117,15 @@ app.get('/api/upcoming',async c=>{
 app.get('/api/title/:mediaType/:tmdbId/releases',async c=>{
   const p=titleParamsSchema.parse(c.req.param());const userId=c.get('authSession').user.id;
   const {profile}=await users.getSettings(userId);
-  const [info,subscriptions]=await Promise.all([catalog.releases?.(p.mediaType,p.tmdbId,profile.country),releases.list(userId)]);
-  return c.json({data:{...info,country:profile.country,day:calendarDay(new Date(),profile.timezone),subscriptions:subscriptions.filter(s=>s.mediaType===p.mediaType&&s.tmdbId===p.tmdbId&&s.country===profile.country).map(s=>({kind:s.kind,enabled:s.enabled}))}});
+  const [info,subscriptions]=await Promise.all([
+    catalog.releases?.(p.mediaType,p.tmdbId,profile.country),
+    releases.listForTitle(userId,p.mediaType,p.tmdbId,profile.country),
+  ]);
+  const day=calendarDay(new Date(),profile.timezone);
+  const alerts=p.mediaType==='movie'?movieAlerts(info,subscriptions,day):undefined;
+  return c.json({data:{...info,country:profile.country,day,alerts,subscriptions:subscriptions.map(s=>({
+    kind:s.kind,enabled:alerts?.find(alert=>alert.kind===s.kind)?.enabled??s.enabled,
+  }))}});
 });
 app.get('/api/me/release-settings',async c=>c.json({data:await releases.settings(c.get('authSession').user.id)}));
 app.post('/api/me/release-settings',async c=>{
@@ -128,9 +135,13 @@ app.post('/api/me/release-settings',async c=>{
 app.post('/api/me/release-subscriptions',async c=>{
   const body=z.object({mediaType:z.enum(['movie','series']),tmdbId:z.number().int().positive(),kind:z.enum(['cinema','digital','season']),enabled:z.boolean()}).strict().refine(b=>(b.mediaType==='series')===(b.kind==='season')).parse(await c.req.json());
   const userId=c.get('authSession').user.id;const {profile}=await users.getSettings(userId);
-  const existing=await releases.list(userId);
-  if(body.enabled&&existing.length>=200&&!existing.some(s=>s.mediaType===body.mediaType&&s.tmdbId===body.tmdbId&&s.kind===body.kind&&s.country===profile.country))throw new HTTPException(409,{message:'Release tracking is full. Turn off an existing alert first.'});
-  await releases.follow(userId,body.mediaType,body.tmdbId,body.kind,profile.country,body.enabled);
+  try{
+    await releases.follow(userId,body.mediaType,body.tmdbId,body.kind,profile.country,body.enabled);
+  }catch(error){
+    if(error instanceof Error&&error.message==='RELEASE_ALREADY_DELIVERED')throw new HTTPException(409,{message:'This release alert has already been delivered.'});
+    if(error instanceof Error&&error.message==='RELEASE_FOLLOW_CONFLICT')throw new HTTPException(409,{message:'Refresh the release details and check that you have fewer than 200 active alerts.'});
+    throw error;
+  }
   return c.json({data:{enabled:body.enabled}});
 });
 app.get('/api/me/notifications',async c=>{
@@ -153,8 +164,11 @@ app.get("/api/search", async (c) => {
   const userId = c.get("authSession").user.id;
   if (["onboarding","title"].includes(c.req.query("mode")??'')) {
     const {profile} = await users.getSettings(userId);
-    const items = await catalog.search({query:q,region:profile.country,page,summaryOnly:true});
-    return c.json({data:items.map(i=>({...i,metadataOnly:true})),meta:{page,source:catalog.mode}});
+    const options = {query:q,region:profile.country,page,summaryOnly:true};
+    const {items, hasMore} = catalog.searchPage
+      ? await catalog.searchPage(options)
+      : {items: await catalog.search(options), hasMore: false};
+    return c.json({data:items.map(i=>({...i,metadataOnly:true})),meta:{page,hasMore:hasMore&&page<100,source:catalog.mode}});
   }
   const state = await users.getRecommendationState(userId);
   const intent = detectSearchIntent(q);

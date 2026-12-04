@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:go_router/go_router.dart';
 
 import '../screens/title_loader.dart';
@@ -5,7 +6,6 @@ import '../screens/tv_screen.dart';
 import '../models/content.dart';
 import '../screens/auth_screen.dart';
 import '../screens/chat_screen.dart';
-import '../screens/detail_screen.dart';
 import '../screens/home_shell.dart';
 import '../screens/library_screen.dart';
 import '../screens/onboarding_screen.dart';
@@ -47,15 +47,19 @@ final router = GoRouter(
       path: '/title/:type/:id',
       builder: (_, state) {
         final extra = state.extra;
-        if (extra is ContentItem &&
-            !extra.metadataOnly &&
-            extra.overview.trim().isNotEmpty) {
-          return DetailScreen(item: extra);
-        }
         final id = int.tryParse(state.pathParameters['id'] ?? '');
+        final mediaType = state.pathParameters['type'] ?? 'movie';
         return TitleLoader(
+          key: ValueKey('$mediaType:$id'),
           id: id ?? 0,
-          mediaType: state.pathParameters['type'] ?? 'movie',
+          mediaType: mediaType,
+          preview:
+              extra is ContentItem &&
+                  extra.id == id &&
+                  extra.mediaType.name == mediaType &&
+                  !extra.metadataOnly
+              ? extra
+              : null,
         );
       },
     ),

@@ -14,6 +14,7 @@ class ControlledReleaseApi extends ReleaseApi {
   final writes = <({String kind, bool enabled, Completer<void> result})>[];
   final initialSubscriptions = <Map<String, dynamic>>[];
   bool reissue = false;
+  List<Map<String, dynamic>>? alerts;
 
   @override
   Future<Map<String, dynamic>> object(String path) async {
@@ -28,6 +29,7 @@ class ControlledReleaseApi extends ReleaseApi {
         {'kind': 'digital', 'date': '2027-03-18'},
       ],
       'subscriptions': initialSubscriptions,
+      'alerts': ?alerts,
     };
   }
 
@@ -69,6 +71,58 @@ bool isOn(WidgetTester tester, String title) => tester
     .toggled!;
 
 void main() {
+  testWidgets('a delivered alert disappears when details resume or reopen', (
+    tester,
+  ) async {
+    final cinema = {
+      'kind': 'cinema',
+      'enabled': false,
+      'actionable': true,
+      'allowUnknown': false,
+    };
+    final digital = {
+      'kind': 'digital',
+      'enabled': true,
+      'actionable': true,
+      'allowUnknown': false,
+    };
+    final api = ControlledReleaseApi()..alerts = [cinema, digital];
+    final container = await viewer(api);
+    addTearDown(container.dispose);
+    await tester.pumpWidget(screen(container, movie(1)));
+    await tester.pumpAndSettle();
+    await tester.tap(alert('Cinema'));
+    await tester.pump();
+    api.writes.single.result.complete();
+    await tester.pumpAndSettle();
+    expect(isOn(tester, 'Cinema'), isTrue);
+
+    // Keep an old listed date to verify the server decision takes precedence.
+    cinema['actionable'] = false;
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+    expect(alert('Cinema'), findsNothing);
+    expect(isOn(tester, 'Digital'), isTrue);
+    expect(api.reads, 2);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(screen(container, movie(1)));
+    await tester.pumpAndSettle();
+    expect(alert('Cinema'), findsNothing);
+    expect(isOn(tester, 'Digital'), isTrue);
+    expect(api.reads, 3);
+    await tester.pump(const Duration(seconds: 6));
+  });
+
   testWidgets(
     'a future cinema return keeps its alert despite an old premiere',
     (tester) async {

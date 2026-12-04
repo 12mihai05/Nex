@@ -1,15 +1,19 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nex/src/data/api_client.dart';
 import 'package:nex/src/state/app_controller.dart';
 import 'package:nex/src/models/content.dart';
+import 'package:nex/src/screens/search_screen.dart';
 
 import 'library_restore_test.dart';
 
 class DelayedApi extends OfflineCatalogApi {
   final countries = <String, Completer<List<Map<String, dynamic>>>>{};
   final searches = <String, Completer<List<ContentItem>>>{};
+  final paginatedQueries = <String>{};
   int saves = 0;
   @override
   Future<void> saveSettings(Map<String, dynamic> data) async {
@@ -25,11 +29,50 @@ class DelayedApi extends OfflineCatalogApi {
   }
 
   @override
-  Future<List<ContentItem>> search(String query) =>
-      (searches[query] ??= Completer()).future;
+  Future<TitleSearchPage> searchPage(String query, int page) async => (
+    items: await (searches[page == 1 ? query : '$query:$page'] ??= Completer())
+        .future,
+    hasMore: page == 1 && paginatedQueries.contains(query),
+  );
 }
 
 void main() {
+  testWidgets('Home search offers the next page after an empty first page', (
+    tester,
+  ) async {
+    final api = DelayedApi()..paginatedQueries.add('Line of Fire');
+    final c = ProviderContainer(
+      overrides: [nexApiClientProvider.overrideWithValue(api)],
+    );
+    addTearDown(c.dispose);
+    await c.read(appControllerProvider.notifier).restoreSession();
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: const MaterialApp(home: SearchScreen()),
+      ),
+    );
+    await tester.enterText(find.byType(TextField), 'Line of Fire');
+    await tester.pump(const Duration(milliseconds: 350));
+    api.searches['Line of Fire']!.complete([]);
+    await tester.pump();
+    expect(find.text('No titles on this page.'), findsOneWidget);
+
+    await tester.tap(find.text('Load more'));
+    await tester.pump();
+    expect(find.text('Loading more…'), findsOneWidget);
+    api.searches['Line of Fire:2']!.complete([
+      ContentItem.fromJson({
+        'id': 395991,
+        'mediaType': 'movie',
+        'title': 'Only the Brave',
+      }),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('Only the Brave'), findsOneWidget);
+    expect(find.text('Load more'), findsNothing);
+  });
+
   test('country selection is immediate, avoids writes, ignores obsolete provider replies', () async {
     final api = DelayedApi();
     final c = ProviderContainer(
@@ -84,4 +127,51 @@ void main() {
       expect(c.read(appControllerProvider).searchResults, isEmpty);
     },
   );
+
+  test('search pagination ignores stale pages and preserves distinct title identities', () async {
+    final api = DelayedApi()..paginatedQueries.addAll(['old', 'new']);
+    final c = ProviderContainer(
+      overrides: [nexApiClientProvider.overrideWithValue(api)],
+    );
+    addTearDown(c.dispose);
+    final controller = c.read(appControllerProvider.notifier);
+    await controller.restoreSession();
+    ContentItem title(int id, String type) => ContentItem.fromJson({
+      'id': id,
+      'mediaType': type,
+      'title': 'Same name',
+    });
+
+    final first = controller.search('old');
+    api.searches['old']!.complete([title(1, 'movie')]);
+    await first;
+    final oldMore = controller.loadMoreSearch();
+    expect(c.read(appControllerProvider).searchLoadingMore, isTrue);
+
+    final next = controller.search('new');
+    api.searches['new']!.complete([title(2, 'movie')]);
+    await next;
+    expect(c.read(appControllerProvider).searchLoadingMore, isFalse);
+    final newMore = controller.loadMoreSearch();
+    await controller.loadMoreSearch();
+
+    api.searches['old:2']!.complete([title(3, 'movie')]);
+    await oldMore;
+    expect(c.read(appControllerProvider).searchLoadingMore, isTrue);
+    expect(
+      c.read(appControllerProvider).searchResults.map((item) => item.key),
+      ['movie:2'],
+    );
+
+    final series = title(2, 'series');
+    api.searches['new:2']!.complete([title(2, 'movie'), series, series]);
+    await newMore;
+    final result = c.read(appControllerProvider);
+    expect(result.searchResults.map((item) => item.key), [
+      'movie:2',
+      'series:2',
+    ]);
+    expect(result.searchHasMore, isFalse);
+    expect(result.searchLoadingMore, isFalse);
+  });
 }

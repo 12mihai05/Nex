@@ -10,6 +10,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../models/content.dart';
 import '../services/release_notification_service.dart';
 
+typedef TitleSearchPage = ({List<ContentItem> items, bool hasMore});
+
 class NexApiClient {
   NexApiClient({FlutterSecureStorage? storage, Dio? client})
     : _storage = storage ?? const FlutterSecureStorage() {
@@ -114,23 +116,30 @@ class NexApiClient {
     await ReleaseNotificationService.instance.stop();
   }
 
-  Future<List<ContentItem>> search(String query) =>
-      _searchTitles(query, 'title');
-  Future<List<ContentItem>> searchOnboarding(String query) =>
-      _searchTitles(query, 'onboarding');
-  Future<List<ContentItem>> _searchTitles(String query, String mode) async {
+  Future<List<ContentItem>> search(String query) async =>
+      (await searchPage(query, 1)).items;
+  Future<TitleSearchPage> searchPage(String query, int page) =>
+      _searchTitles(query, 'title', page);
+  Future<List<ContentItem>> searchOnboarding(String query) async =>
+      (await _searchTitles(query, 'onboarding', 1)).items;
+  Future<TitleSearchPage> _searchTitles(
+    String query,
+    String mode,
+    int page,
+  ) async {
     cancelSearch();
     _searchCancel = CancelToken();
     final response = await _dio.get<Map<String, dynamic>>(
       '/api/search',
-      queryParameters: {'q': query, 'mode': mode},
+      queryParameters: {'q': query, 'mode': mode, 'page': page},
       cancelToken: _searchCancel,
     );
-    return ((response.data?['data'] as List?) ?? [])
+    final items = ((response.data?['data'] as List?) ?? [])
         .map(
           (item) => ContentItem.fromJson((item as Map).cast<String, dynamic>()),
         )
         .toList();
+    return (items: items, hasMore: response.data?['meta']?['hasMore'] == true);
   }
 
   Future<List<Map<String, dynamic>>> recommend() async {

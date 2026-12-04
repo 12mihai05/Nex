@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import {releaseDate} from './releases.js';
+export {cinemaDateKind} from './releases.js';
 
 export const chains=['cinema_city','cineplexx'] as const;
 export type CinemaChain=typeof chains[number];
@@ -59,11 +60,4 @@ export function enrichCinemaCity(entry:CinemaEntry,html:string):CinemaEntry {
 
 export function assertHealthySnapshot(snapshot:CinemaSnapshot,previous?:{currentCount:number;upcomingCount:number}|null){
   if(previous&&((previous.currentCount>=8&&snapshot.currentCount<previous.currentCount*.5)||(previous.upcomingCount>=8&&snapshot.upcomingCount<previous.upcomingCount*.5)))throw new Error('CINEMA_SUSPICIOUS_POPULATION_DROP');
-}
-
-export function cinemaDateKind(originalDate:string|null,runDate:string|null):CinemaListing['dateKind'] {
-  if(!originalDate||!runDate)return 'unknown';
-  // Large delays may also be a first local release. Do not call these a new
-  // world premiere or send first-release alerts. The UI says "Cinema run".
-  return Date.parse(runDate)-Date.parse(originalDate)>365*86400000?'reissue':'initial';
 }

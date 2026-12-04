@@ -1,4 +1,4 @@
-import { filterQuerySchema, type ContentItem, type FilterQuery, type RankedContent } from "../domain/types.js";
+import { filterQuerySchema, isStreamingAccess, type ContentItem, type FilterQuery, type RankedContent } from "../domain/types.js";
 import type { DiscoverOptions, TmdbRepository } from "../repositories/tmdb-repository.js";
 import type { UserRepository } from "../repositories/user-repository.js";
 import { rankCandidates, scoreCandidate, titleKey } from "./recommendation.js";
@@ -126,7 +126,7 @@ export function buildDiscoveryRows(items: ContentItem[], state: State, userId: s
     const query = filterQuerySchema.parse({intent:"DISCOVERY",...shelf.filter,excludeWatched:shelf.id!=="rewatch" && filters.watchStatus!=="again" && filters.watchStatus!=="either"});
     const eligible = items.filter(i=>(!shelf.accepts||shelf.accepts(i))&&!occurrences.has(titleKey(i)) &&
       (shelf.id==='watchlist'||!definitions.some(s=>s.id==='watchlist')||!state.watchlistKeys.has(titleKey(i))) &&
-      (shelf.id!=="rewatch" || i.availability.some(a=>a.access==="included"&&state.ownedProviderIds.includes(a.providerId))));
+      (shelf.id!=="rewatch" || i.availability.some(a=>isStreamingAccess(a.access)&&state.ownedProviderIds.includes(a.providerId))));
     const ranked=eligible.map(item=>scoreCandidate(item,query,{...state,...personal,viewerIds:[userId],temporaryMoods:[]})).filter((r):r is RankedContent=>r!==null);
     return [{shelf,query,ranked}];
   });

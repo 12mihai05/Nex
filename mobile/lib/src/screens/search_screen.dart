@@ -49,6 +49,17 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     });
   }
 
+  Future<void> loadMore() async {
+    final ticket = generation;
+    final error = await ref
+        .read(appControllerProvider.notifier)
+        .loadMoreSearch();
+    if (error != null && mounted && ticket == generation) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error)));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider);
@@ -81,6 +92,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         searchError ??
                             (input.text.isEmpty
                                 ? 'Find a movie or series.'
+                                : state.searchHasMore
+                                ? 'No titles on this page.'
                                 : 'No titles found. Try another spelling.'),
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.titleLarge,
@@ -115,6 +128,16 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     ref,
                     state.searchResults[index],
                   ),
+                ),
+              ),
+            ),
+          if (!searching && searchError == null && state.searchHasMore)
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: OutlinedButton(
+                onPressed: state.searchLoadingMore ? null : loadMore,
+                child: Text(
+                  state.searchLoadingMore ? 'Loading more…' : 'Load more',
                 ),
               ),
             ),

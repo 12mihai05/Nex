@@ -23,13 +23,28 @@ class ReleaseDetails extends ConsumerStatefulWidget {
 
 class _ReleaseDetailsState extends ConsumerState<ReleaseDetails> {
   late Future<Map<String, dynamic>> request;
+  late final AppLifecycleListener lifecycle;
   final Map<String, bool> followOverrides = {};
   final Set<String> savingKinds = {};
   int generation = 0;
+  bool refreshPending = false;
   @override
   void initState() {
     super.initState();
     load();
+    lifecycle = AppLifecycleListener(onResume: refresh);
+    ref.listenManual(appControllerProvider.select((state) => state.country), (
+      previous,
+      next,
+    ) {
+      if (previous != next) setState(load);
+    });
+  }
+
+  @override
+  void dispose() {
+    lifecycle.dispose();
+    super.dispose();
   }
 
   @override
@@ -40,6 +55,7 @@ class _ReleaseDetailsState extends ConsumerState<ReleaseDetails> {
 
   void load() {
     generation++;
+    refreshPending = false;
     followOverrides.clear();
     savingKinds.clear();
     request = ref.read(appControllerProvider).demoMode
@@ -49,6 +65,14 @@ class _ReleaseDetailsState extends ConsumerState<ReleaseDetails> {
               .object(
                 '/api/title/${widget.item.mediaType.name}/${widget.item.id}/releases',
               );
+  }
+
+  void refresh() {
+    if (savingKinds.isNotEmpty) {
+      refreshPending = true;
+      return;
+    }
+    setState(load);
   }
 
   Future<void> follow(String kind, bool enabled) async {
@@ -73,10 +97,16 @@ class _ReleaseDetailsState extends ConsumerState<ReleaseDetails> {
         savingKinds.remove(kind);
       });
       showNexNotice(context, 'Could not update this alert. Please try again.');
+      if (refreshPending) refresh();
       return;
     }
     if (!mounted || ticket != generation) return;
     setState(() => savingKinds.remove(kind));
+    if (refreshPending && savingKinds.isEmpty) {
+      refresh();
+      if (enabled) await ReleaseNotificationService.instance.enable();
+      return;
+    }
     // Keep the loaded dates in place. OS permission affects popups, not the
     // subscription already saved to the inbox.
     if (enabled) {
@@ -130,37 +160,45 @@ class _ReleaseDetailsState extends ConsumerState<ReleaseDetails> {
         for (final entry in followOverrides.entries)
           {'kind': entry.key, 'enabled': entry.value},
       ];
+      final serverAlerts = data['alerts'] as List?;
+      bool enabled(String kind) {
+        return followOverrides[kind] ??
+            (serverAlerts?.any(
+                  (alert) => alert['kind'] == kind && alert['enabled'] == true,
+                ) ??
+                subscriptions.any(
+                  (s) => s['kind'] == kind && s['enabled'] == true,
+                ));
+      }
+
+      final globalRelease = widget.item.releaseDate;
+      final canAwaitLocalDate =
+          globalRelease != null && globalRelease.compareTo(day) >= 0;
       final alertKinds = ['cinema', 'digital'].where((kind) {
-        // A toggled control stays available so the user can change it back.
-        if (followOverrides.containsKey(kind)) return true;
-        if (subscriptions.any(
-          (s) => s['kind'] == kind && s['enabled'] == true,
-        )) {
-          return true;
+        if (serverAlerts != null) {
+          return serverAlerts.any(
+            (alert) =>
+                alert['kind'] == kind &&
+                (alert['actionable'] == true ||
+                    (alert['allowUnknown'] == true && canAwaitLocalDate)),
+          );
         }
+        if (enabled(kind)) return true;
         final dates = (data['releases'] as List? ?? [])
             .where((r) => r['kind'] == kind)
             .toList();
-        if (dates.any(
-          (r) =>
-              r['alertEligible'] != false &&
-              r['date'] != null &&
-              (r['date'] as String).compareTo(day) > 0,
-        )) {
-          return true;
-        }
-        if (dates.isEmpty &&
-            (widget.item.releaseDate == null ||
-                widget.item.releaseDate!.compareTo(day) < 0)) {
-          return false;
-        }
-        return !dates.any(
-          (r) => r['date'] != null && (r['date'] as String).compareTo(day) <= 0,
-        );
+        return (dates.isEmpty && canAwaitLocalDate) ||
+            dates.any(
+              (r) =>
+                  r['alertEligible'] != false &&
+                  (r['date'] == null ||
+                      (r['date'] as String).compareTo(day) > 0),
+            );
       }).toList();
       if (releases.isEmpty &&
           !hasCinema &&
-          subscriptions.isEmpty &&
+          alertKinds.isEmpty &&
+          !subscriptions.any((s) => s['kind'] == 'season') &&
           (widget.item.mediaType == MediaType.series ||
               (widget.item.releaseDate != null &&
                   widget.item.releaseDate!.compareTo(day) < 0))) {
@@ -259,21 +297,11 @@ class _ReleaseDetailsState extends ConsumerState<ReleaseDetails> {
                             width: width,
                             child: _ReleaseAlertButton(
                               kind: kind,
-                              enabled: subscriptions.any(
-                                (s) =>
-                                    s['kind'] == kind && s['enabled'] == true,
-                              ),
+                              enabled: enabled(kind),
                               saving: savingKinds.contains(kind),
                               onPressed: savingKinds.contains(kind)
                                   ? null
-                                  : () => follow(
-                                      kind,
-                                      !subscriptions.any(
-                                        (s) =>
-                                            s['kind'] == kind &&
-                                            s['enabled'] == true,
-                                      ),
-                                    ),
+                                  : () => follow(kind, !enabled(kind)),
                             ),
                           ),
                       ],

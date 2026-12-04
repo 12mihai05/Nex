@@ -36,6 +36,9 @@ export const releaseSubscriptions = sqliteTable('release_subscriptions', {
   kind:text('kind',{enum:['cinema','digital','season']}).notNull(),country:text('country').notNull(),
   enabled:integer('enabled',{mode:'boolean'}).notNull().default(true),
   baselineJson:text('baseline_json').notNull().default('[]'),
+  deliveredJson:text('delivered_json').notNull().default('[]'),
+  fulfilled:integer('fulfilled',{mode:'boolean'}).notNull().default(false),
+  revision:integer('revision').notNull().default(0),
   initialized:integer('initialized',{mode:'boolean'}).notNull().default(false),
   createdAt:createdAt(),checkedAt:integer('checked_at',{mode:'timestamp_ms'}).notNull().default(sql`0`),
 },t=>[uniqueIndex('release_subscription_identity').on(t.userId,t.mediaType,t.tmdbId,t.kind,t.country),index('release_subscription_due').on(t.enabled,t.checkedAt)]);
