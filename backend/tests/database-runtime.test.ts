@@ -109,6 +109,60 @@ it("rejects local database configuration on Vercel before loading SQLite", () =>
   expect(result.status).toBe(0);
 }, 30_000);
 
+it("omits genre-only explanations from compact Home and Pick while preserving a named cast match", () => {
+  const result = run(`
+    import assert from "node:assert/strict";
+    const { getDatabase, closeDatabase } = await import("./src/db/client.ts");
+    const { migrate } = await import("drizzle-orm/libsql/migrator");
+    await migrate(getDatabase(), { migrationsFolder: "./drizzle" });
+    const { auth } = await import("./src/auth.ts");
+    const { default: app } = await import("./src/app.ts");
+    const origin = "http://localhost:8787";
+    const signup = await auth.handler(new Request(origin + "/api/auth/sign-up/email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Taste test", email: "specific-taste@example.test", password: "taste-test-password-12345" })
+    }));
+    assert.equal(signup.status, 200);
+    const token = signup.headers.get("set-auth-token");
+    assert.ok(token);
+    const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
+    const call = async (path, method, body) => {
+      const response = await app.request(origin + path, {
+        headers, method, ...(body ? { body: JSON.stringify(body) } : {})
+      });
+      const json = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(json));
+      return json.data;
+    };
+    const saveSignal = (dimension, key) => call("/api/me/taste", "PUT", {
+      signals: [{ dimension, key, score: 1, confidence: 1, evidenceCount: 1, source: "explicit_edit" }]
+    });
+    const home = async () => (await call("/api/discovery?compact=true&batch=0&plan=" +
+      encodeURIComponent(JSON.stringify(["for-you"])), "GET")).flatMap(row => row.items);
+    const pick = () => call("/api/surprise", "POST", { mediaType: "series", excludedIds: [87108] });
+    await saveSignal("genre", "Drama");
+    const generic = await home();
+    assert.ok(generic.length > 1);
+    assert.ok(generic.every(row => !Object.hasOwn(row, "explanation")));
+    const genrePick = await pick();
+    assert.equal(genrePick.item.id, 1396);
+    assert.match(genrePick.reason, /drama fits your taste/i);
+    assert.ok(!Object.hasOwn(genrePick, "explanation"));
+    await saveSignal("actor", "Bryan Cranston");
+    const informed = await home();
+    const first = informed.find(row => row.item.id === 1396);
+    assert.match(first.explanation, /features Bryan Cranston/);
+    const other = informed.find(row => row.item.id === 87108);
+    assert.ok(other && !Object.hasOwn(other, "explanation"));
+    const informedPick = await pick();
+    assert.equal(informedPick.item.id, 1396);
+    assert.equal(informedPick.explanation, first.explanation);
+    await closeDatabase();
+  `, ":memory:");
+  expect(result.status, result.stderr).toBe(0);
+}, 30_000);
+
 it("renews a signed device session and invalidates it on logout", () => {
   const result = run(`
     import assert from "node:assert/strict";
