@@ -26,6 +26,7 @@ List<Map<String, dynamic>> shelves(String type) => [
   for (final row in ['Personal picks', 'Highly rated'])
     {
       'title': row,
+      'subtitle': 'Description for $row',
       'items': [
         for (var i = 1; i <= 3; i++)
           {
@@ -72,11 +73,15 @@ void main() {
       api.requests.values.single.complete(shelves('movie'));
       await tester.pumpAndSettle();
       expect(find.byType(ContentShelf), findsWidgets);
+      expect(find.text('Personal picks'), findsOneWidget);
+      expect(find.text('Description for Personal picks'), findsNothing);
       expect(find.byType(GridView), findsNothing);
       await tester.tap(find.text('Series'));
       await tester.pump();
       api.requests.values.last.complete(shelves('series'));
       await tester.pumpAndSettle();
+      expect(find.text('Personal picks'), findsOneWidget);
+      expect(find.text('Description for Personal picks'), findsNothing);
       await tester.tap(find.text('Movies'));
       await tester.pumpAndSettle();
       expect(api.requests.length, 2);

@@ -82,11 +82,16 @@ class NexApiClient {
 
   Future<void> signIn({required String email, required String password}) async {
     _resetHomePlans();
-    final response = await _dio.post<Map<String, dynamic>>(
-      '/api/auth/sign-in/email',
-      data: {'email': email, 'password': password},
-    );
-    await _captureToken(response);
+    try {
+      final response = await _dio.post<String>(
+        '/api/auth/sign-in/email',
+        data: {'email': email, 'password': password},
+        options: Options(responseType: ResponseType.plain),
+      );
+      await _captureToken(response);
+    } on DioException catch (error) {
+      throw SignInException(_signInErrorMessage(error));
+    }
   }
 
   Future<void> signOut() async {
@@ -450,7 +455,59 @@ class NexApiClient {
   }
 }
 
+class SignInException implements Exception {
+  const SignInException(this.message);
+
+  final String message;
+}
+
+String _signInErrorMessage(DioException error) {
+  final status = error.response?.statusCode;
+  if (status == 429) {
+    return 'Too many sign-in attempts. Please try again later.';
+  }
+  if (status != null && status >= 500) {
+    return 'Nex sign-in is temporarily unavailable. Please try again later.';
+  }
+  switch (error.type) {
+    case DioExceptionType.connectionTimeout:
+    case DioExceptionType.sendTimeout:
+    case DioExceptionType.receiveTimeout:
+      return 'Sign-in timed out. Please try again.';
+    case DioExceptionType.connectionError:
+      return 'Could not connect to Nex. Check your connection and try again.';
+    default:
+      break;
+  }
+  Object? body = error.response?.data;
+  if (body is String) {
+    try {
+      body = jsonDecode(body);
+    } on FormatException {
+      body = null;
+    }
+  }
+  final nested = body is Map ? body['error'] : null;
+  final code = body is Map ? body['code'] : null;
+  switch (code ?? (nested is Map ? nested['code'] : null)) {
+    case 'INVALID_EMAIL_OR_PASSWORD':
+    case 'USER_NOT_FOUND':
+    case 'INVALID_PASSWORD':
+      return 'Email or password is incorrect.';
+    case 'INVALID_EMAIL':
+    case 'VALIDATION_ERROR':
+      return 'Enter a valid email address and password.';
+    case 'SESSION_EXPIRED':
+      return 'Your session expired. Please sign in again.';
+  }
+  if (status == 400 || status == 422) {
+    return 'Enter a valid email address and password.';
+  }
+  return 'Could not sign in. Please try again.';
+}
+
 String readableApiError(Object error) {
+  if (error is SignInException) return error.message;
   if (error is ChatDeliveryException) return error.message;
   if (error is DioException) {
     final body = error.response?.data;

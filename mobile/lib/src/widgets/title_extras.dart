@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../core/runtime_label.dart';
 import '../services/trailer_launcher.dart';
 import 'nex_notice.dart';
 
@@ -287,8 +288,15 @@ class _TitleExtrasState extends ConsumerState<TitleExtras> {
                                     padding: EdgeInsets.all(16),
                                     child: Text('No episodes reported yet.'),
                                   ),
-                                ...episodes.map(
-                                  (e) => ListTile(
+                                ...episodes.map((e) {
+                                  final metadata = [
+                                    ?runtimeLabel(e['runtimeMinutes'] as num?),
+                                    if (e['rating'] != null)
+                                      '${(e['rating'] as num).toStringAsFixed(1)}/10',
+                                    if (e['airDate'] != null)
+                                      dateLabel(e['airDate']),
+                                  ];
+                                  return ListTile(
                                     contentPadding: EdgeInsets.zero,
                                     leading: Text(
                                       '${e['number']}',
@@ -297,18 +305,11 @@ class _TitleExtrasState extends ConsumerState<TitleExtras> {
                                           .titleLarge,
                                     ),
                                     title: Text(e['name'] as String),
-                                    subtitle: Text(
-                                      [
-                                        if (e['runtimeMinutes'] != null)
-                                          '${e['runtimeMinutes']} min',
-                                        if (e['rating'] != null)
-                                          '${(e['rating'] as num).toStringAsFixed(1)}/10',
-                                        if (e['airDate'] != null)
-                                          dateLabel(e['airDate']),
-                                      ].join(' · '),
-                                    ),
-                                  ),
-                                ),
+                                    subtitle: metadata.isEmpty
+                                        ? null
+                                        : Text(metadata.join(' · ')),
+                                  );
+                                }),
                               ],
                             );
                           },
