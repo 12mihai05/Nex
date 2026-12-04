@@ -16,6 +16,7 @@ import 'package:nex/src/core/theme.dart';
 
 // Real HTTP and image-cache timers need the live clock, not a fake-async widget
 // clock. Ordinary offline widget tests retain the automated binding.
+// The opt-in tests write to a disposable, onboarded Romanian QA account.
 class LiveHttpBinding extends LiveTestWidgetsFlutterBinding {
   @override
   bool get overrideHttpClient => false;
@@ -73,21 +74,51 @@ void main() {
         expect(tv['live'], isA<List>());
         expect(tv['upcoming'], isA<List>());
         await api.setChannelFavorite(channelId, false);
-        final chat = await api.chat('Where can I watch Arrival?');
-        expect(
-          (chat['blocks'] as List).any((b) => b['type'] == 'movie_carousel'),
-          isTrue,
+        final chat = await api.chat(
+          'Where can I watch Arrival (2016), the Denis Villeneuve film with '
+          'Amy Adams (TMDB movie ID 329865), in Romania?',
         );
+        final blocks = (chat['blocks'] as List).cast<Map>();
+        final availabilityAnswer = blocks
+            .where((block) => block['type'] == 'text')
+            .map((block) => block['content'] as String? ?? '')
+            .join(' ')
+            .toLowerCase();
+        expect(
+          blocks.any(
+                (block) => switch (block['type']) {
+                  'availability_block' => block['item']?['id'] == arrival.id,
+                  'movie_carousel' => (block['items'] as List).any(
+                    (item) => item['id'] == arrival.id,
+                  ),
+                  _ => false,
+                },
+              ) ||
+              (availabilityAnswer.contains('arrival') &&
+                  RegExp(r'availab|stream|watch|rent|buy|offer')
+                      .hasMatch(availabilityAnswer)),
+          isTrue,
+          reason: 'Availability can be grounded in a title card or in text.',
+        );
+        await api.removeWatchlist(arrival);
+        bool arrivalSaved(List<Map<String, dynamic>> rows) => rows.any(
+          (row) => row['mediaType'] == 'movie' && row['tmdbId'] == arrival.id,
+        );
+        expect(arrivalSaved(await api.list('/api/me/watchlist')), isFalse);
         final action = await api.chat(
-          'add the first one to watchlist',
+          'Add the movie Arrival (2016, TMDB ID 329865) to my watchlist.',
           sessionId: chat['sessionId'] as String,
         );
         expect(
           (action['blocks'] as List).any(
-            (b) => b['type'] == 'library_changes' && b['status'] == 'preview',
+            (b) =>
+                b['type'] == 'library_changes' &&
+                b['status'] == 'preview' &&
+                (b['items'] as List).any((item) => item['id'] == arrival.id),
           ),
           isTrue,
         );
+        expect(arrivalSaved(await api.list('/api/me/watchlist')), isFalse);
         final confirmation = (action['blocks'] as List)
             .where((b) => b['type'] == 'quick_actions')
             .expand((b) => b['actions'] as List)
@@ -103,7 +134,9 @@ void main() {
           ),
           isTrue,
         );
+        expect(arrivalSaved(await api.list('/api/me/watchlist')), isTrue);
         await api.removeWatchlist(arrival);
+        expect(arrivalSaved(await api.list('/api/me/watchlist')), isFalse);
         final restoredContainer = ProviderContainer();
         try {
           expect(
