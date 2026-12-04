@@ -21,7 +21,7 @@ class HomeShell extends ConsumerStatefulWidget {
 
 class _HomeShellState extends ConsumerState<HomeShell> {
   static const _launcherClearance = 76.0;
-  final _composer = TextEditingController();
+  var _draft = TextEditingValue.empty;
   final _chatScroll = PageStorageBucket();
   LocalHistoryEntry? _tvHistory;
   bool _chatOpen = false;
@@ -116,7 +116,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             child: PageStorage(
               bucket: _chatScroll,
               child: ChatScreen(
-                composer: _composer,
+                initialDraft: _draft,
+                onDraftChanged: (value) => _draft = value,
                 expanded: fullHeight,
                 onResize: () {
                   if (keyboardOpen) FocusScope.of(context).unfocus();
@@ -140,7 +141,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   @override
   void dispose() {
     _tvHistory = null;
-    _composer.dispose();
     ReleaseNotificationService.instance.stop();
     super.dispose();
   }

@@ -171,6 +171,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<TextField>(composer).controller!.text, isEmpty);
       expect(container.read(appControllerProvider).chatMessages, isEmpty);
+      // Replacing Home while the sheet is mounted can leave the pageless route
+      // animating briefly. The composer must outlive the Home widget.
+      await tester.enterText(composer, 'Discard this draft');
+      router.go('/onboarding');
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },

@@ -20,13 +20,15 @@ class ChatScreen extends ConsumerStatefulWidget {
   const ChatScreen({
     super.key,
     this.active = true,
-    this.composer,
+    this.initialDraft = TextEditingValue.empty,
+    this.onDraftChanged,
     this.onClose,
     this.onResize,
     this.expanded = false,
   });
   final bool active;
-  final TextEditingController? composer;
+  final TextEditingValue initialDraft;
+  final ValueChanged<TextEditingValue>? onDraftChanged;
   final VoidCallback? onClose, onResize;
   final bool expanded;
   @override
@@ -34,7 +36,8 @@ class ChatScreen extends ConsumerStatefulWidget {
 }
 
 class _ChatScreenState extends ConsumerState<ChatScreen> {
-  late final input = widget.composer ?? TextEditingController();
+  late final input = TextEditingController.fromValue(widget.initialDraft)
+    ..addListener(_rememberDraft);
   final scroll = ScrollController();
   @override
   void initState() {
@@ -69,10 +72,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   void dispose() {
-    if (widget.composer == null) input.dispose();
+    input.dispose();
     scroll.dispose();
     super.dispose();
   }
+
+  void _rememberDraft() => widget.onDraftChanged?.call(
+    input.value.copyWith(composing: TextRange.empty),
+  );
 
   Future<void> send([String? prompt]) async {
     final controller = ref.read(appControllerProvider.notifier);
