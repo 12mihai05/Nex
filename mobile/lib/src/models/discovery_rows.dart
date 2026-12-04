@@ -7,8 +7,8 @@ List<ContentRow> parseDiscoveryRows(List<Map<String, dynamic>> data) => data
         r['subtitle'] as String?,
         (r['items'] as List)
             .map(
-              (v) => ContentItem.fromJson(
-                ((v as Map)['item'] as Map).cast<String, dynamic>(),
+              (value) => ContentItem.fromRecommendation(
+                (value as Map).cast<String, dynamic>(),
               ),
             )
             .toList(),

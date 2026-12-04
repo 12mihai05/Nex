@@ -199,7 +199,6 @@ class AppController extends Notifier<AppState> {
           1773: 'SkyShowtime',
         }
       : _liveProviders;
-  final Map<String, String> _reasons = {};
   DateTime? _rankedAt;
   String? _rankedScope;
   bool recommendationsPending = false;
@@ -337,9 +336,6 @@ class AppController extends Notifier<AppState> {
     await _refreshTasteAfterMutation();
   }
 
-  String reasonFor(ContentItem item) =>
-      _reasons[item.key] ??
-      'No personal recommendation explanation is available for this title yet.';
   bool _isNewToViewer(ContentItem item) =>
       !state.watched.contains(item.key) &&
       !state.reactions.containsKey(item.key);
@@ -530,43 +526,12 @@ class AppController extends Notifier<AppState> {
         recommendationEngine:
             profile['recommendationEngine'] as String? ?? 'baseline',
       );
-      final ranked = shelves
-          .expand(
-            (r) => (r['items'] as List).map(
-              (i) => (i as Map).cast<String, dynamic>(),
-            ),
-          )
-          .toList();
       if (!ref.mounted || ticket != _homeGeneration) return;
-      _discoveryRows = shelves
-          .map(
-            (r) => ContentRow(
-              r['title'] as String,
-              r['subtitle'] as String?,
-              (r['items'] as List)
-                  .map(
-                    (i) => ContentItem.fromJson(
-                      (i['item'] as Map).cast<String, dynamic>(),
-                    ),
-                  )
-                  .toList(),
-              id: r['id'] as String?,
-            ),
-          )
-          .toList();
+      _discoveryRows = parseDiscoveryRows(shelves);
       _rankedAt = DateTime.now();
       _rankedScope = '${state.country}:${state.providers.toList()..sort()}';
       recommendationsPending = false;
-      _ranked = ranked
-          .map(
-            (r) => ContentItem.fromJson(
-              (r['item'] as Map).cast<String, dynamic>(),
-            ),
-          )
-          .toList();
-      for (var i = 0; i < _ranked.length; i++) {
-        _reasons[_ranked[i].key] = ranked[i]['reason'] as String;
-      }
+      _ranked = _discoveryRows.expand((row) => row.items).toList();
       // Publish Home now; library artwork and TV are not startup dependencies.
       _liveCatalog = {
         for (final r in [...saved, ...history])
@@ -1447,8 +1412,9 @@ class AppController extends Notifier<AppState> {
         watchStatus: watchStatus,
       );
     }
+    final session = _mutationEpoch;
     await Future.wait(_titleWrites.values.toList());
-    if (!ref.mounted || !state.authenticated) {
+    if (!ref.mounted || !state.authenticated || session != _mutationEpoch) {
       throw StateError('Sign in to continue.');
     }
     final result = await _api.surprise(
@@ -1461,11 +1427,10 @@ class AppController extends Notifier<AppState> {
       providers: providers,
       watchStatus: watchStatus,
     );
-    final item = ContentItem.fromJson(
-      (result['item'] as Map).cast<String, dynamic>(),
-    );
-    _reasons[item.key] = result['reason'] as String;
-    return item;
+    if (!ref.mounted || !state.authenticated || session != _mutationEpoch) {
+      throw StateError('Sign in to continue.');
+    }
+    return ContentItem.fromRecommendation(result);
   }
 
   Future<void> rejectPick(ContentItem item) async {
@@ -1704,7 +1669,6 @@ class AppController extends Notifier<AppState> {
     _liveCatalog = [];
     _liveTv = [];
     _taste = [];
-    _reasons.clear();
     _rankedAt = null;
     _rankedScope = null;
     recommendationsPending = false;

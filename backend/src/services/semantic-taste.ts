@@ -32,7 +32,14 @@ export function semanticPreferenceMeaning(signal:TasteSignal) {
   if(signal.meaning && signal.meaning.trim().toLowerCase()!==signal.key.trim().toLowerCase())return signal.meaning;
   return ['keyword','theme'].includes(signal.dimension)?conceptMeaning(signal.key):signal.meaning||signal.key;
 }
-export interface Interest {key: string; label: string; vector: number[]; strength: number; signal?: TasteSignal; }
+export interface Interest {
+  key: string;
+  label: string;
+  vector: number[];
+  strength: number;
+  signal?: TasteSignal;
+  favourite?: {key: string; title: string; count: number};
+}
 
 export function favouriteInterests(examples: Array<{item: ContentItem; vector: number[]; reaction: string}>): Interest[] {
   const groups: Array<{members: typeof examples; vector: number[]}> = [];
@@ -43,6 +50,11 @@ export function favouriteInterests(examples: Array<{item: ContentItem; vector: n
     else groups.push({members:[example],vector:example.vector});
   }
   return groups.map(g=>({key:`favourite:${g.members.map(m=>`${m.item.mediaType}:${m.item.id}`).sort().join(',')}`,label:`titles you ${g.members.some(m=>m.reaction==='super_like')?'super-liked':'liked'}`,
+    favourite: {
+      key: `${g.members[0]!.item.mediaType}:${g.members[0]!.item.id}`,
+      title: g.members[0]!.item.title,
+      count: g.members.length,
+    },
     vector:g.vector,strength:(g.members.some(m=>m.reaction==='super_like')?.75:.5)+Math.min(.15,(new Set(g.members.map(m=>m.item.collection||`${m.item.mediaType}:${m.item.id}`)).size-1)*.05)}));
 }
 

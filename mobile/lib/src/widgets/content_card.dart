@@ -15,11 +15,20 @@ class ContentCard extends ConsumerWidget {
     super.key,
     required this.item,
     this.width = 144,
+    this.fromRecommendation = false,
     this.onLongPress,
   });
   final ContentItem item;
   final double width;
+  final bool fromRecommendation;
   final VoidCallback? onLongPress;
+
+  static const gridAspectRatio = .46;
+  static double shelfHeight(BuildContext context) =>
+      218 + MediaQuery.textScalerOf(context).scale(92);
+
+  static bool wrapsCaption(BuildContext context) =>
+      MediaQuery.textScalerOf(context).scale(12) > 16;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -27,20 +36,44 @@ class ContentCard extends ConsumerWidget {
       appControllerProvider.select((s) => s.watchlist.contains(item.key)),
     );
     final available = item.bestAvailability;
+    final caption = available == null ? null : _offerCaption(available);
+    final wraps = wrapsCaption(context);
+    final metadataStyle = Theme.of(context).textTheme.bodySmall
+        ?.copyWith(fontSize: 11);
+    final metadataParts = item.metadata
+        .split('  ·  ')
+        .where((part) => part.isNotEmpty)
+        .map(
+          (part) => part
+              .replaceAllMapped(
+                RegExp(r'(\d+) seasons?'),
+                (m) => '${m[1]} seas.',
+              )
+              .replaceAllMapped(RegExp(r'(\d+\.\d+)/10'), (m) => '★ ${m[1]}'),
+        )
+        .toList();
+    final availabilityLabel = caption == null
+        ? 'Availability unknown'
+        : available!.owned
+        ? '$caption. Your service'
+        : caption;
     final seen = ref.watch(
       appControllerProvider.select((s) => s.watched.contains(item.key)),
     );
     return Semantics(
       button: true,
-      label:
-          '${item.title}. ${item.metadata}. ${available?.providerName ?? 'Availability unknown'}',
+      label: [
+        item.title,
+        item.metadata,
+        availabilityLabel,
+      ].where((label) => label.isNotEmpty).join('. '),
       child: SizedBox(
         width: width,
         child: InkWell(
           borderRadius: BorderRadius.circular(18),
           onTap: () => context.push(
             '/title/${item.mediaType.name}/${item.id}',
-            extra: item,
+            extra: fromRecommendation ? TitleRecommendation(item) : item,
           ),
           onLongPress: onLongPress,
           child: Column(
@@ -92,12 +125,6 @@ class ContentCard extends ConsumerWidget {
                             ),
                           ),
                         ),
-                      if (available != null)
-                        Positioned(
-                          left: 8,
-                          bottom: 8,
-                          child: _AvailabilityPill(availability: available),
-                        ),
                     ],
                   ),
                 ),
@@ -109,29 +136,42 @@ class ContentCard extends ConsumerWidget {
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.labelLarge,
               ),
-              if (item.metadata.isNotEmpty) ...[
+              if (metadataParts.isNotEmpty) ...[
                 const SizedBox(height: 3),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    item.metadata
-                        .replaceAllMapped(
-                          RegExp(r'(\d+) seasons?'),
-                          (m) => '${m[1]} seas.',
-                        )
-                        .replaceAll('  ·  ', ' · ')
-                        .replaceAllMapped(
-                          RegExp(r'(\d+\.\d+)/10'),
-                          (m) => '★ ${m[1]}',
-                        ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(fontSize: 11),
+                if (wraps)
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      for (final part in metadataParts)
+                        Text(part, style: metadataStyle),
+                    ],
+                  )
+                else
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      metadataParts.join(' · '),
+                      style: metadataStyle,
+                    ),
+                  ),
+              ],
+              if (caption != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Tooltip(
+                    message: availabilityLabel,
+                    excludeFromSemantics: true,
+                    child: Text(
+                      caption,
+                      maxLines: wraps ? 2 : 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
                   ),
                 ),
-              ],
               if (calendarDateLabel(item.releaseDate, shortMonth: true)
                   case final String date when item.releaseCountry != null)
                 Padding(
@@ -153,34 +193,17 @@ class ContentCard extends ConsumerWidget {
   }
 }
 
-class _AvailabilityPill extends StatelessWidget {
-  const _AvailabilityPill({required this.availability});
-  final Availability availability;
-  @override
-  Widget build(BuildContext context) => Container(
-    constraints: const BoxConstraints(maxWidth: 122),
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-    decoration: BoxDecoration(
-      color: availability.owned && availability.access == 'included'
-          ? NexColors.moss.withValues(alpha: .94)
-          : Colors.black.withValues(alpha: .78),
-      borderRadius: BorderRadius.circular(9),
-    ),
-    child: Text(
-      availability.access == 'included' && availability.owned
-          ? availability.providerName
-          : availability.access == 'rent'
-          ? 'Rent · ${availability.providerName}'
-          : '${availability.providerName} · not owned',
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: availability.owned && availability.access == 'included'
-            ? const Color(0xFF172016)
-            : Colors.white,
-        fontSize: 10.5,
-        fontWeight: FontWeight.w700,
-      ),
-    ),
-  );
+String _offerCaption(Availability offer) {
+  final access = switch (offer.access) {
+    'included' => offer.owned ? 'Included' : 'Subscription',
+    'subscription_required' => 'Subscription',
+    'free' => 'Free',
+    'ads' => 'Free with ads',
+    'rent' => 'Rent',
+    'buy' => 'Buy',
+    _ => null,
+  };
+  return access == null
+      ? offer.providerName
+      : '$access · ${offer.providerName}';
 }

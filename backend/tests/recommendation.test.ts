@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { fixtureCatalog } from "../src/fixtures/catalog.js";
 import { detectSearchIntent } from "../src/services/intent.js";
-import { rankCandidates, signalStrength, updateTasteSignal, recommendationReason } from "../src/services/recommendation.js";
+import { rankCandidates, scoreCandidate, signalStrength, updateTasteSignal, recommendationReason } from "../src/services/recommendation.js";
+import { compactHomeRows } from "../src/services/home-delivery.js";
 
 const context = {
   viewerIds: ["u1"],
@@ -24,6 +25,29 @@ describe("recommendation scoring", () => {
     expect(reason.indexOf('second chances')).toBeLessThan(reason.indexOf('Prime'));
     expect(recommendationReason([{code:'availability:owned',label:'included with Prime',weight:3}])).toContain('rather than a strong match');
   });
+  it("only sends title-specific explanations from the candidate's actual positive scoring evidence", () => {
+    const mixed = {...fixtureCatalog[0]!, genres: ["Drama", "Comedy"], keywords: ["found family"], moods: []};
+    const query = detectSearchIntent("what should I watch?");
+    const taste = [
+      {dimension: "keyword", key: "found family", score: .9, confidence: 1, evidenceCount: 2, source: "explicit_edit"},
+      {dimension: "genre", key: "Drama", score: .8, confidence: 1, evidenceCount: 2, source: "explicit_edit"},
+      {dimension: "genre", key: "Comedy", score: -.85, confidence: 1, evidenceCount: 1, source: "explicit_edit"},
+    ];
+    const match = scoreCandidate(mixed, query, {...context, taste})!;
+    expect(match.explanation).toBe("Its catalog tags include found family, an interest in your taste profile. It includes drama, a genre in your taste profile.");
+    expect(match.evidence.some(entry => entry.code === "negative:genre")).toBe(true);
+    expect(compactHomeRows([{id: "late", items: [match]}])[0]?.items[0]?.explanation).toBe(match.explanation);
+    expect(scoreCandidate(mixed, query, {...context, taste: []})?.explanation).toBeUndefined();
+    expect(scoreCandidate(mixed, {...query, intent: "TITLE_LOOKUP"}, {...context, taste})?.explanation).toBeUndefined();
+    const scoped = {
+      dimension: "keyword", key: "found family", score: .9, confidence: .9, evidenceCount: 1,
+      source: "explicit_edit", conditions: [{dimension: "genre" as const, values: ["Drama"]}],
+      statement: "Found-family stories in dramas",
+    };
+    expect(scoreCandidate(mixed, query, {...context, taste: [scoped]})?.explanation).toContain(scoped.statement);
+    expect(scoreCandidate({...mixed, genres: ["Comedy"]}, query, {...context, taste: [scoped]})?.explanation).toBeUndefined();
+  });
+
   it('does not substitute unrelated titles when no candidate supports the requested concept',()=>{
     const query={...detectSearchIntent('recommend a movie'),keywords:['nonexistent verified story concept']};
     expect(rankCandidates(fixtureCatalog,query,context)).toEqual([]);

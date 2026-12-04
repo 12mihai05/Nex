@@ -40,6 +40,49 @@ export function recommendationReason(evidence: RecommendationEvidence[]): string
   return sentences.join(' ');
 }
 
+function tasteExplanation(item: ContentItem, signal: TasteSignal): string | undefined {
+  const trait = signal.key.trim();
+  if (!trait) return undefined;
+  if (signal.conditions?.length) {
+    const statement = signal.statement?.trim();
+    if (statement && statement.length <= 160) return `It matches your saved preference “${statement}”.`;
+    const conditions = signal.conditions.map(condition => condition.values.join(" or ")).join(" and ");
+    if (conditions.length > 120) return undefined;
+    return signal.dimension === "combination"
+      ? `It matches your preference for a combination of ${conditions}.`
+      : `It matches your preference for ${trait} when paired with ${conditions}.`;
+  }
+  switch (signal.dimension) {
+    case "keyword":
+    case "theme":
+      return conceptEvidence(item, trait) === "premise"
+        ? `Its premise touches on ${trait}, an interest in your taste profile.`
+        : `Its catalog tags include ${trait}, an interest in your taste profile.`;
+    case "genre":
+      return `It includes ${trait.toLowerCase()}, a genre in your taste profile.`;
+    case "mood":
+      return `Its catalog details suggest a ${trait.toLowerCase()} tone that matches your taste.`;
+    case "actor": {
+      const actor = item.cast.find(name => canonicalDimensionTrait("actor", name) === canonicalDimensionTrait("actor", trait));
+      return actor ? `It features ${actor}, whose work is reflected in your taste profile.` : undefined;
+    }
+    case "director":
+      return item.director ? `It was directed by ${item.director}, whose work is reflected in your taste profile.` : undefined;
+    case "franchise":
+      return item.collection ? `It belongs to the ${item.collection} collection, which matches your taste.` : undefined;
+    default:
+      return undefined;
+  }
+}
+
+function pickExplanation(evidence: RecommendationEvidence[]): string | undefined {
+  const matches = evidence
+    .filter(entry => entry.weight >= .3 && entry.explanation)
+    .sort((a, b) => b.weight - a.weight);
+  const reasons = [...new Set(matches.flatMap(entry => entry.explanation ? [entry.explanation] : []))].slice(0, 2);
+  return reasons.length ? reasons.join(" ") : undefined;
+}
+
 export function scoreCandidate(item: ContentItem, query: FilterQuery, context: RecommendationContext): RankedContent | null {
   if(!context.scoreCache)return scoreUncached(item,query,context);
   const key=JSON.stringify(query),cache=context.scoreCache.get(item)??new Map<string,RankedContent|null>();
@@ -67,7 +110,10 @@ function scoreUncached(item: ContentItem, query: FilterQuery, context: Recommend
   if (!exact && query.providerIds.length && !item.availability.some((a) => isStreamingAccess(a.access) && query.providerIds.includes(a.providerId))) return null;
   if (!exact && query.availabilityScope === "owned_services" && context.ownedProviderIds.length && !included) return null;
   let score = 0; const evidence: RecommendationEvidence[] = [];
-  const add = (code: string, label: string, weight: number) => { score += weight; evidence.push({ code, label, weight }); };
+  const add = (code: string, label: string, weight: number, explanation?: string) => {
+    score += weight;
+    evidence.push({code, label, weight, ...(explanation ? {explanation} : {})});
+  };
   const keys = contentTraits(item);
   const dimensions = new Set(titleDimensions(item).map((d) => `${d.dimension}:${canonicalTrait(d.key)}`));
   for(const keyword of item.keywords) dimensions.add(`keyword:${canonicalTrait(keyword)}`);
@@ -91,7 +137,15 @@ function scoreUncached(item: ContentItem, query: FilterQuery, context: Recommend
   const positives = matches.filter((s) => s.score > 0).sort((a,b) => b.score*b.confidence-a.score*a.confidence).slice(0,3);
   // Strongest match leads; two supporting matches give diminishing bonuses.
   // Averaging matches made an extra valid match perversely lower a title's score.
-  positives.forEach((s,index)=>add(`${s.confidence >= .5 ? "taste" : "tentative"}:${s.dimension}`, `${s.key} fits your taste`, s.score*s.confidence*rankingWeights.taste*[1,.35,.15][index]!));
+  positives.forEach((signal, index) => {
+    const isGrounded = signal.confidence >= .5;
+    add(
+      `${isGrounded ? "taste" : "tentative"}:${signal.dimension}`,
+      `${signal.key} fits your taste`,
+      signal.score * signal.confidence * rankingWeights.taste * [1, .35, .15][index]!,
+      isGrounded ? tasteExplanation(item, signal) : undefined,
+    );
+  });
   for (const s of matches.filter((s) => s.score < 0 && s.confidence >= .35).sort((a,b)=>a.score*a.confidence-b.score*b.confidence).slice(0,3)) {
     const direct=['explicit_edit','chat_explicit','onboarding_text','onboarding_explicit'].includes(s.source);
     // One disliked title is certain about that title, uncertain about its traits.
@@ -107,7 +161,8 @@ function scoreUncached(item: ContentItem, query: FilterQuery, context: Recommend
   }
   const requested = [...new Set([...query.moods, ...context.temporaryMoods].map(canonicalTrait))];
   const mood = requested.find((m) => keys.has(m));
-  if (mood) add("session:mood", `catalog tags suggest a ${mood} fit`, rankingWeights.session);
+  if (mood) add("session:mood", `catalog tags suggest a ${mood} fit`, rankingWeights.session,
+    `Its catalog details suggest the ${mood} tone used for this pick.`);
   const topic=query.keywords.find(k=>conceptEvidence(item,k));
   if(topic)add("session:concept",`the catalog ${conceptEvidence(item,topic)==="tag"?"tags relate":"premise relates"} to ${canonicalConcept(topic)}`,rankingWeights.session);
   if (!exact && query.excludedMoods.some((m) => keys.has(normalized(m)))) return null;
@@ -126,9 +181,14 @@ function scoreUncached(item: ContentItem, query: FilterQuery, context: Recommend
   if (!exact && shown) add("fatigue:shown", "shown recently", -rankingWeights.repetition*Math.pow(.5, (Date.now()-shown)/86_400_000/3));
   if (!exact) for (const adjustment of context.personalAdjustments?.get(key) ?? []) {
     // A second layer can reorder eligible titles, never override hard filters.
-    if (Number.isFinite(adjustment.weight)) add(adjustment.code, adjustment.label, adjustment.weight);
+    if (Number.isFinite(adjustment.weight)) add(adjustment.code, adjustment.label, adjustment.weight, adjustment.explanation);
   }
-  return { item: { ...item, availability: item.availability.map((a) => ({ ...a, owned: context.ownedProviderIds.includes(a.providerId) })) }, score, evidence, reason: recommendationReason(evidence) };
+  const explanation = exact ? undefined : pickExplanation(evidence);
+  return {
+    item: {...item, availability: item.availability.map(offer => ({...offer, owned: context.ownedProviderIds.includes(offer.providerId)}))},
+    score, evidence, reason: recommendationReason(evidence),
+    ...(explanation ? {explanation} : {}),
+  };
 }
 
 export function rankCandidates(items: ContentItem[], query: FilterQuery, context: RecommendationContext, limit = 12): RankedContent[] {

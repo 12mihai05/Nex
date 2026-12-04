@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'content_card.dart';
+
 /// One subtle sweep for a whole group, paused offscreen or for reduced motion.
 class NexSkeleton extends StatefulWidget {
   const NexSkeleton({super.key, required this.child});
@@ -85,7 +87,7 @@ class PosterSkeletons extends StatelessWidget {
     super.key,
     this.onboarding = false,
     this.maxCardWidth = 180,
-    this.aspectRatio = .49,
+    this.aspectRatio = ContentCard.gridAspectRatio,
   });
   final bool onboarding;
   final double maxCardWidth, aspectRatio;
@@ -146,10 +148,20 @@ class PosterCardSkeleton extends StatelessWidget {
       ),
       const SizedBox(height: 3),
       SkeletonBlock(
-        height: MediaQuery.textScalerOf(context).scale(12),
+        height: MediaQuery.textScalerOf(context)
+            .scale(!onboarding && ContentCard.wrapsCaption(context) ? 24 : 12),
         width: 85,
         radius: 4,
       ),
+      if (!onboarding) ...[
+        const SizedBox(height: 4),
+        SkeletonBlock(
+          height: MediaQuery.textScalerOf(context)
+              .scale(ContentCard.wrapsCaption(context) ? 28 : 14),
+          width: 110,
+          radius: 4,
+        ),
+      ],
     ],
   );
 }
@@ -195,7 +207,7 @@ class HomeSkeleton extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             SizedBox(
-              height: 284,
+              height: ContentCard.shelfHeight(context),
               child: ListView.separated(
                 key: PageStorageKey('home-skeleton-$i'),
                 primary: false,

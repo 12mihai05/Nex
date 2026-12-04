@@ -82,12 +82,14 @@ void main() {
         ),
       ),
     );
-    final metadata = find.text('2026 · 24 h 1 m · ★ 8.5');
-    expect(tester.getRect(metadata).right, lessThanOrEqualTo(120.01));
-    expect(
-      tester.renderObject<RenderParagraph>(metadata).didExceedMaxLines,
-      isFalse,
-    );
+    for (final label in ['2026', '24 h 1 m', '★ 8.5']) {
+      final metadata = find.text(label);
+      expect(tester.getRect(metadata).right, lessThanOrEqualTo(120.01));
+      expect(
+        tester.renderObject<RenderParagraph>(metadata).didExceedMaxLines,
+        isFalse,
+      );
+    }
     expect(tester.takeException(), isNull);
   });
 }

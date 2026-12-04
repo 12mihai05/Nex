@@ -404,7 +404,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               sliver: SliverGrid.builder(
                 gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                   maxCrossAxisExtent: 180,
-                  childAspectRatio: .49,
+                  childAspectRatio: ContentCard.gridAspectRatio,
                   crossAxisSpacing: 14,
                   mainAxisSpacing: 18,
                 ),

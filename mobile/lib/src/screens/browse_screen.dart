@@ -201,21 +201,7 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
         final data = await ref
             .read(nexApiClientProvider)
             .list('/api/discovery?$query');
-        rows = data
-            .map(
-              (r) => ContentRow(
-                r['title'] as String,
-                r['subtitle'] as String?,
-                (r['items'] as List)
-                    .map(
-                      (v) => ContentItem.fromJson(
-                        ((v as Map)['item'] as Map).cast<String, dynamic>(),
-                      ),
-                    )
-                    .toList(),
-              ),
-            )
-            .toList();
+        rows = parseDiscoveryRows(data);
       }
       if (!mounted || ticket != generation) return;
       if (snapshots.length >= 8) {
@@ -796,8 +782,11 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
                               ),
                               const SizedBox(height: 5),
                               Text(pick!.metadata),
-                              const SizedBox(height: 13),
-                              Text(controller.reasonFor(pick!)),
+                              if (pick!.recommendationExplanation
+                                  case final explanation?) ...[
+                                const SizedBox(height: 13),
+                                Text(explanation),
+                              ],
                             ],
                           ),
                         ),
@@ -809,7 +798,7 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
                         Navigator.pop(context);
                         context.push(
                           '/title/${pick!.mediaType.name}/${pick!.id}',
-                          extra: pick,
+                          extra: TitleRecommendation(pick!),
                         );
                       },
                       child: const Text('Perfect — show details'),
@@ -909,10 +898,14 @@ class _Hero extends StatelessWidget {
                         child: FilledButton.icon(
                           onPressed: () => context.push(
                             '/title/${item.mediaType.name}/${item.id}',
-                            extra: item,
+                            extra: TitleRecommendation(item),
                           ),
                           icon: const Icon(Icons.play_arrow_rounded),
-                          label: const Text('See why'),
+                          label: Text(
+                            item.recommendationExplanation == null
+                                ? 'Details'
+                                : 'See why',
+                          ),
                         ),
                       ),
                       const SizedBox(width: 10),
