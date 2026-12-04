@@ -68,7 +68,11 @@ class _ProgrammeSheetState extends ConsumerState<ProgrammeSheet> {
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              '${p.channel} · ${DateFormat.MMMd().add_Hm().format(p.startsAt)} – ${DateFormat.Hm().format(p.endsAt)}',
+                              [
+                                p.channel,
+                                '${DateFormat.MMMd().add_Hm().format(p.startsAt)} – ${DateFormat.Hm().format(p.endsAt)}',
+                                ?p.durationLabel,
+                              ].join(' · '),
                             ),
                             const SizedBox(height: 20),
                             if (p.description?.isNotEmpty == true)

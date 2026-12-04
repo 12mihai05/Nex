@@ -1,3 +1,5 @@
+import '../core/runtime_label.dart';
+
 class TvProgram {
   const TvProgram({
     required this.id,
@@ -19,6 +21,9 @@ class TvProgram {
   final String? logoUrl;
   final String channelId;
   final bool favorite;
+  String? get durationLabel =>
+      runtimeLabel(endsAt.difference(startsAt).inMinutes);
+
   factory TvProgram.fromJson(Map<String, dynamic> json) => TvProgram(
     id: json['id'] as String,
     title: json['title'] as String,

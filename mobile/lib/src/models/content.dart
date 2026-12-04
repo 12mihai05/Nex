@@ -1,3 +1,5 @@
+import '../core/runtime_label.dart';
+
 enum MediaType { movie, series }
 
 class Availability {
@@ -74,8 +76,8 @@ class ContentItem {
       seasonCount == null
           ? 'Series'
           : '$seasonCount ${seasonCount == 1 ? 'season' : 'seasons'}'
-    else if (runtimeMinutes != null)
-      '${runtimeMinutes}m',
+    else if (runtimeLabel(runtimeMinutes) case final String runtime)
+      runtime,
     if (rating != null) '${rating!.toStringAsFixed(1)}/10',
   ].join('  ·  ');
   Availability? get bestAvailability =>

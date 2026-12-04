@@ -116,7 +116,7 @@ void main() {
           {
             'number': 1,
             'name': 'Pilot',
-            'runtimeMinutes': 42,
+            'runtimeMinutes': 61,
             'rating': 8.3,
             'airDate': '2020-01-01',
           },
@@ -141,7 +141,7 @@ void main() {
       await tester.ensureVisible(find.text('Season 1'));
       await tester.tap(find.text('Season 1'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('42 min · 8.3/10'), findsOneWidget);
+      expect(find.textContaining('1 h 1 m · 8.3/10'), findsOneWidget);
       expect(find.textContaining('null'), findsNothing);
       await tester.tap(find.text('Season 1'));
       await tester.pumpAndSettle();

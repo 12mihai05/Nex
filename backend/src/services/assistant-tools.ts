@@ -17,6 +17,7 @@ import {displayedEntity} from '../domain/entities.js';
 import {tvPlanSchema} from './tv-plan.js';
 import {countryTimezones} from './country-context.js';
 import {releasePlanSchema} from './chat-capability-plans.js';
+import {broadcastDurationLabel,runtimeLabel} from '../domain/runtime-label.js';
 
 const identitySchema=z.object({key:z.string(),type:z.enum(['movie','series','person']),id:z.number().int().positive(),title:z.string().max(300),year:z.number().nullable()});
 type Identity=z.infer<typeof identitySchema>;
@@ -35,7 +36,7 @@ export const assistantMemorySchema=z.object({
   request:recommendationRequestSchema.nullable(),shown:z.array(z.string()).max(2000),
 }).catch(()=>({version:1 as const,entities:[],groups:[],request:null,shown:[]}));
 export type AssistantMemory=z.infer<typeof assistantMemorySchema>;
-const summary=(item:ContentItem)=>({key:titleKey(item),title:item.title,type:item.mediaType,year:item.year,overview:item.overview.slice(0,1200),genres:item.genres,keywords:item.keywords.slice(0,30),moods:item.moods,runtime:item.runtimeMinutes,rating:item.rating,countries:item.countries,availability:item.availability.map(a=>({service:a.providerName,access:a.access,owned:a.owned}))});
+const summary=(item:ContentItem)=>({key:titleKey(item),title:item.title,type:item.mediaType,year:item.year,overview:item.overview.slice(0,1200),genres:item.genres,keywords:item.keywords.slice(0,30),moods:item.moods,runtime:item.runtimeMinutes,runtimeLabel:item.mediaType==='movie'?runtimeLabel(item.runtimeMinutes):null,rating:item.rating,countries:item.countries,availability:item.availability.map(a=>({service:a.providerName,access:a.access,owned:a.owned}))});
 async function batches<T,R>(items:T[],fn:(item:T)=>Promise<R>,size=6){const results:R[]=[];for(let i=0;i<items.length;i+=size)results.push(...await Promise.all(items.slice(i,i+size).map(fn)));return results;}
 
 export class AssistantTools {
@@ -147,8 +148,11 @@ export class AssistantTools {
         const blocks=await new ChatTvGuide(this.users,this.catalog,this.ai,this.epg).handle(this.userId,this.sessionId,value.question,false,value);
         const current=await this.users.getSessionContext(this.userId,this.sessionId),country=(current.tv as {country?:string}|undefined)?.country??value.country??this.country;
         const timezone=countryTimezones[country]??(await this.users.getSettings(this.userId)).profile.timezone;
-        const format=(d:unknown)=>new Intl.DateTimeFormat('en-GB',{timeZone:timezone,dateStyle:'medium',timeStyle:'short'}).format(new Date(d as string));
-        const tagged=blocks.map(b=>b.type==='tv_carousel'?{...b,items:b.items.map(p=>({...p,country,startLocal:format(p.startAt),endLocal:format(p.endAt)}))}:b);
+        const format=new Intl.DateTimeFormat('en-GB',{timeZone:timezone,dateStyle:'medium',timeStyle:'short'});
+        const tagged=blocks.map(b=>b.type==='tv_carousel'?{...b,items:b.items.map(p=>{
+          const start=new Date(p.startAt as string),end=new Date(p.endAt as string);
+          return {...p,country,startLocal:format.format(start),endLocal:format.format(end),durationLabel:broadcastDurationLabel(start,end)};
+        })}:b);
         this.extraBlocks.push(...tagged.filter(b=>b.type!=='text'&&b.type!=='quick_actions'));return {blocks:tagged,country,timezone,status:'verified_tool_result'};
       }),
       tool('release_calendar','Browse upcoming cinema releases with country-specific dates. Use your structured interpretation directly. For more retain country/date range and continuation=true. For named title release dates prefer title_details if its key is already known. No listed date means unknown, not cancelled.',releasePlanSchema.extend({question:z.string().min(1).max(1200)}),async value=>{

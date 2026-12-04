@@ -488,7 +488,10 @@ class _ChatTvCard extends StatelessWidget {
         ),
         const SizedBox(height: 5),
         Text(
-          '${TimeOfDay.fromDateTime(program.startsAt).format(context)} – ${TimeOfDay.fromDateTime(program.endsAt).format(context)}',
+          [
+            '${TimeOfDay.fromDateTime(program.startsAt).format(context)} – ${TimeOfDay.fromDateTime(program.endsAt).format(context)}',
+            ?program.durationLabel,
+          ].join(' · '),
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ],
