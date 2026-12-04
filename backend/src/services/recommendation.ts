@@ -42,7 +42,11 @@ export function recommendationReason(evidence: RecommendationEvidence[]): string
 
 function tasteExplanation(item: ContentItem, signal: TasteSignal): string | undefined {
   const trait = signal.key.trim();
-  if (!trait) return undefined;
+  if (!trait || signal.dimension === "genre") return undefined;
+  if (signal.dimension === "combination" &&
+      !signal.conditions?.some(condition => ["keyword", "mood", "actor", "director"].includes(condition.dimension))) {
+    return undefined;
+  }
   if (signal.conditions?.length) {
     const statement = signal.statement?.trim();
     if (statement && statement.length <= 160) return `It matches your saved preference “${statement}”.`;
@@ -58,8 +62,6 @@ function tasteExplanation(item: ContentItem, signal: TasteSignal): string | unde
       return conceptEvidence(item, trait) === "premise"
         ? `Its premise touches on ${trait}, an interest in your taste profile.`
         : `Its catalog tags include ${trait}, an interest in your taste profile.`;
-    case "genre":
-      return `It includes ${trait.toLowerCase()}, a genre in your taste profile.`;
     case "mood":
       return `Its catalog details suggest a ${trait.toLowerCase()} tone that matches your taste.`;
     case "actor": {
@@ -76,11 +78,11 @@ function tasteExplanation(item: ContentItem, signal: TasteSignal): string | unde
 }
 
 function pickExplanation(evidence: RecommendationEvidence[]): string | undefined {
-  const matches = evidence
+  // A single specific reason avoids repeating a trait when multiple scoring
+  // signals support it (for example, saved taste and this session's mood).
+  return evidence
     .filter(entry => entry.weight >= .3 && entry.explanation)
-    .sort((a, b) => b.weight - a.weight);
-  const reasons = [...new Set(matches.flatMap(entry => entry.explanation ? [entry.explanation] : []))].slice(0, 2);
-  return reasons.length ? reasons.join(" ") : undefined;
+    .sort((a, b) => b.weight - a.weight)[0]?.explanation;
 }
 
 export function scoreCandidate(item: ContentItem, query: FilterQuery, context: RecommendationContext): RankedContent | null {

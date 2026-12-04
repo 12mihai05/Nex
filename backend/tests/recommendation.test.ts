@@ -34,7 +34,14 @@ describe("recommendation scoring", () => {
       {dimension: "genre", key: "Comedy", score: -.85, confidence: 1, evidenceCount: 1, source: "explicit_edit"},
     ];
     const match = scoreCandidate(mixed, query, {...context, taste})!;
-    expect(match.explanation).toBe("Its catalog tags include found family, an interest in your taste profile. It includes drama, a genre in your taste profile.");
+    expect(match.explanation).toBe("Its catalog tags include found family, an interest in your taste profile.");
+    const genreOnly = scoreCandidate(mixed, query, {...context, taste: [taste[1]!]})!;
+    expect(genreOnly.explanation).toBeUndefined();
+    expect(genreOnly.reason).toContain("Drama fits your taste");
+    expect(genreOnly.evidence).toContainEqual({code: "taste:genre", label: "Drama fits your taste", weight: 3.2});
+    const mood = {...taste[0]!, dimension: "mood", key: "cerebral"};
+    const withRepeatedMood = scoreCandidate({...mixed, moods: ["cerebral"]}, {...query, moods: ["cerebral"]}, {...context, taste: [mood]})!;
+    expect(withRepeatedMood.explanation).toBe("Its catalog details suggest the cerebral tone used for this pick.");
     expect(match.evidence.some(entry => entry.code === "negative:genre")).toBe(true);
     expect(compactHomeRows([{id: "late", items: [match]}])[0]?.items[0]?.explanation).toBe(match.explanation);
     expect(scoreCandidate(mixed, query, {...context, taste: []})?.explanation).toBeUndefined();
