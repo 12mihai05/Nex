@@ -74,6 +74,54 @@ class NavigationApi extends ChatActionsApi {
 
 void main() {
   testWidgets(
+    'Android receives Back ownership only while a secondary view is open',
+    (tester) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final claims = <bool>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'SystemNavigator.setFrameworkHandlesBack') {
+          claims.add(call.arguments as bool);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(appControllerProvider.notifier).enterDemo();
+      router.go('/home');
+      await tester.pumpWidget(
+        UncontrolledProviderScope(container: container, child: const NexApp()),
+      );
+      await tester.pumpAndSettle();
+      expect(claims.lastOrNull, isFalse);
+
+      for (final destination in ['Coming to cinemas', 'TV Guide']) {
+        claims.clear();
+        await tester.tap(find.text(destination).hitTestable());
+        await tester.pumpAndSettle();
+        expect(
+          claims.lastOrNull,
+          isTrue,
+          reason: 'Android must delegate Back from $destination',
+        );
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.widgetWithText(AppBar, 'Nex'), findsOneWidget);
+        expect(
+          claims.lastOrNull,
+          isFalse,
+          reason: 'Android may exit from Home',
+        );
+      }
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'router retains Chat below a title and resolves entry links',
     verifyHomeNavigation,
   );
