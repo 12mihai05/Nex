@@ -1,5 +1,7 @@
 import '../core/runtime_label.dart';
 
+import 'cast_credit.dart';
+
 enum MediaType { movie, series }
 
 class Availability {
@@ -47,6 +49,8 @@ class ContentItem {
     this.backdropUrl,
     this.director,
     this.cast = const [],
+    this.castCredits,
+    this.castCount,
     this.metadataOnly = false,
     this.releaseDate,
     this.releaseCountry,
@@ -71,6 +75,8 @@ class ContentItem {
   final List<Availability> availability;
   final String? director;
   final List<String> cast;
+  final List<CastCredit>? castCredits;
+  final int? castCount;
   final bool metadataOnly;
   final String? releaseDate, releaseCountry;
   final String? cinemaDateKind, overviewLanguage;
@@ -118,6 +124,13 @@ class ContentItem {
     genres: (json['genres'] as List? ?? []).cast<String>(),
     moods: (json['moods'] as List? ?? []).cast<String>(),
     cast: (json['cast'] as List? ?? []).cast<String>(),
+    castCount: json['castCount'] as int?,
+    castCredits: (json['castCredits'] as List?)
+        ?.map(
+          (value) =>
+              CastCredit.fromJson((value as Map).cast<String, dynamic>()),
+        )
+        .toList(),
     availability: (json['availability'] as List? ?? [])
         .map(
           (value) =>

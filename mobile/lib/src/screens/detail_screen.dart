@@ -11,6 +11,7 @@ import '../widgets/artwork.dart';
 import '../widgets/title_feedback.dart';
 import '../widgets/title_broadcasts.dart';
 import '../widgets/title_extras.dart';
+import '../widgets/title_cast.dart';
 
 class DetailScreen extends ConsumerWidget {
   const DetailScreen({
@@ -126,28 +127,8 @@ class DetailScreen extends ConsumerWidget {
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ),
-                  ...[
-                    const SizedBox(height: 20),
-                    Text(
-                      'Cast & crew',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    const SizedBox(height: 8),
-                    SelectableText(
-                      [
-                        if (item.director?.trim().isNotEmpty ?? false)
-                          'Directed by ${item.director}',
-                        if (item.cast.any((name) => name.trim().isNotEmpty))
-                          item.cast
-                              .where((name) => name.trim().isNotEmpty)
-                              .join(', '),
-                        if (!(item.director?.trim().isNotEmpty ?? false) &&
-                            !item.cast.any((name) => name.trim().isNotEmpty))
-                          'Cast and crew information is not available right now.',
-                      ].join('\n'),
-                      style: Theme.of(context).textTheme.bodyLarge,
-                    ),
-                  ],
+                  const SizedBox(height: 20),
+                  TitleCast(item: item),
                   const SizedBox(height: 28),
                   Container(
                     width: double.infinity,

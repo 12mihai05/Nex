@@ -43,7 +43,18 @@ class _TitleLoaderState extends ConsumerState<TitleLoader> {
                     )
                     .firstOrNull,
           )
-        : ref.read(nexApiClientProvider).title(widget.mediaType, widget.id);
+        : loadLiveTitle();
+  }
+
+  Future<ContentItem?> loadLiveTitle() async {
+    try {
+      return await ref
+          .read(nexApiClientProvider)
+          .title(widget.mediaType, widget.id);
+    } catch (_) {
+      // Country changes can start a request before the FutureBuilder rebuilds.
+      return null;
+    }
   }
 
   @override
