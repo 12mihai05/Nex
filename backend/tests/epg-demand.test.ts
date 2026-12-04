@@ -6,6 +6,8 @@ import {afterEach,beforeEach,expect,it} from 'vitest';
 import {eq,sql} from 'drizzle-orm';
 import * as schema from '../src/db/schema.js';
 import {EpgDemand} from '../src/services/epg/demand.js';
+import {EpgService} from '../src/services/epg/service.js';
+import {FixtureTmdbRepository} from '../src/repositories/tmdb-repository.js';
 
 let client:ReturnType<typeof createClient>,db:ReturnType<typeof drizzle<typeof schema>>,demand:EpgDemand;
 const now=new Date(),day=86400000;
@@ -22,6 +24,41 @@ async function account(id:string,country:string){
 it('only selects countries with accounts, not every enabled country',async()=>{
   await account('ro','RO');expect(await demand.countries()).toEqual(['RO']);
   await account('it','IT');expect(new Set(await demand.countries())).toEqual(new Set(['RO','IT']));
+});
+it('bases coverage on multiple channels, distinguishes a failed sync, and includes broadcasts crossing the window start',async()=>{
+  const start=new Date('2030-12-05T00:00:00Z');
+  const end=new Date(+start+6*3600000);
+  const service=new EpgService(db,undefined,new FixtureTmdbRepository());
+  for(const [id,country,hours] of [['ro-1','RO',60],['ro-2','RO',58],['ro-outlier','RO',240],['gb-1','GB',96]] as const){
+    const sourceId=`iptv-org:${country}`;
+    await db.insert(schema.channels).values({id,country,sourceId,externalId:id,displayName:id});
+    await db.insert(schema.epgPrograms).values({
+      id,sourceId,sourceProgramId:id,channelId:id,title:'Late broadcast',
+      startAt:new Date(+start-3600000),endAt:new Date(+start+3600000),
+    });
+    await db.insert(schema.epgPrograms).values({
+      id:id+'-final',sourceId,sourceProgramId:id+'-final',channelId:id,title:'Final broadcast',
+      startAt:new Date(+start+(hours-1)*3600000),endAt:new Date(+start+hours*3600000),
+    });
+  }
+  await db.insert(schema.epgSyncRuns).values([
+    {id:'ro-ok',sourceId:'iptv-org:RO',status:'success',startedAt:new Date(+start-day),finishedAt:new Date(+start-day+1000)},
+    {id:'gb-ok',sourceId:'iptv-org:GB',status:'success',startedAt:new Date(+start-day),finishedAt:new Date(+start-day+1000)},
+    {id:'ro-fail',sourceId:'iptv-org:RO',status:'failed',startedAt:new Date(+start-10000),finishedAt:new Date(+start-5000)},
+  ]);
+  const guide=async(country:string)=>service.guide('test',country,start,end,'',0,false,{},undefined,start);
+  const ro=await guide('RO');
+  expect(ro.channels.flatMap(channel=>channel.programs.map(program=>program.title))).toEqual(Array(3).fill('Late broadcast'));
+  expect(ro).toMatchObject({
+    coverageEnd:'2030-12-07T12:00:00.000Z',
+    coverage:{lastProgrammeEnd:'2030-12-15T00:00:00.000Z',channelsWithListings:3,syncStale:true},
+  });
+  expect(await guide('GB')).toMatchObject({
+    coverageEnd:'2030-12-09T00:00:00.000Z',coverage:{channelsWithListings:1,syncStale:false},
+  });
+  expect(await guide('MD')).toMatchObject({
+    channels:[],coverageEnd:null,coverage:{channelsWithListings:0,syncStale:false},
+  });
 });
 it('last departure starts grace, returning resets it, and account deletion counts',async()=>{
   await account('a','IT');await account('b','IT');

@@ -333,8 +333,9 @@ app.get("/api/tv/channels",async c=>{
   return c.json({data:await epg.listChannels(userId,profile.country,q,offset,c.req.query("favorites")==="true")});
 });
 app.get('/api/tv/guide',async c=>{
-  const input=z.object({start:z.iso.datetime(),q:z.string().max(100).default(''),offset:z.coerce.number().int().min(0).max(10000).default(0),favorites:z.enum(['true','false']).default('false')}).parse(c.req.query());
-  const start=new Date(input.start);
+  const input=z.object({start:z.iso.datetime().optional(),q:z.string().max(100).default(''),offset:z.coerce.number().int().min(0).max(10000).default(0),favorites:z.enum(['true','false']).default('false')}).parse(c.req.query());
+  const now=new Date();
+  const start=input.start?new Date(input.start):new Date(Math.floor(+now/1_800_000)*1_800_000);
   let channelIds:string[]|undefined;
   if(c.req.query('channelIds')) {
     try {channelIds=z.array(z.string().min(1).max(500)).min(1).max(20).parse(JSON.parse(z.string().max(11000).parse(c.req.query('channelIds'))));}
@@ -344,11 +345,11 @@ app.get('/api/tv/guide',async c=>{
   let parsedOrder:unknown={};
   if(rawOrder){try{parsedOrder=JSON.parse(z.string().max(16000).parse(rawOrder));}catch{throw new HTTPException(400,{message:'Invalid guide ordering.'});}}
   const orderOverrides=z.record(z.string().min(1).max(500),z.boolean()).refine(v=>Object.keys(v).length<=500).parse(parsedOrder);
-  if(+start<Date.now()-86400000||+start>Date.now()+14*86400000)throw new HTTPException(400,{message:'Choose a day within the available TV guide.'});
+  if(+start<+now-86400000||+start>+now+14*86400000)throw new HTTPException(400,{message:'Choose a day within the available TV guide.'});
   const userId=c.get('authSession').user.id,{profile}=await users.getSettings(userId);
   c.header('Cache-Control','private, no-store');
-  const [guide,preparation]=await Promise.all([epg.guide(userId,profile.country,start,new Date(+start+6*3600000),input.q,input.offset,input.favorites==='true',orderOverrides,channelIds),new EpgDemand().status(profile.country)]);
-  return c.json({data:{...guide,preparation}});
+  const [guide,preparation]=await Promise.all([epg.guide(userId,profile.country,start,new Date(+start+6*3600000),input.q,input.offset,input.favorites==='true',orderOverrides,channelIds,now),new EpgDemand().status(profile.country,now)]);
+  return c.json({data:{...guide,preparation,serverNow:now.toISOString()}});
 });
 app.post('/api/tv/prepare',async c=>{
   const {profile}=await users.getSettings(c.get('authSession').user.id);

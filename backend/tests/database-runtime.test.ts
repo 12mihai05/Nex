@@ -133,6 +133,12 @@ it("renews a signed device session and invalidates it on logout", () => {
     const token = signup.headers.get("set-auth-token");
     assert.ok(token);
     const headers = { Authorization: "Bearer " + token };
+    const guide = await app.request("http://localhost:8787/api/tv/guide", {headers});
+    assert.equal(guide.status, 200);
+    const {data:guideData} = await guide.json();
+    assert.ok(Math.abs(Date.now() - Date.parse(guideData.serverNow)) < 30_000);
+    assert.ok(Date.parse(guideData.serverNow) - Date.parse(guideData.start) < 30*60_000);
+    assert.equal(guideData.coverageEnd, null);
     assert.equal((await app.request("http://localhost:8787/api/discovery?batch=0", {headers})).status, 200);
     assert.equal((await app.request("http://localhost:8787/api/discovery?batch=6", {headers})).status, 400);
     assert.equal((await app.request("http://localhost:8787/api/discovery?watchStatus=unknown", {headers})).status, 400);
