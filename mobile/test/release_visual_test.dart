@@ -33,6 +33,17 @@ void main() {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
       await tester.binding.setSurfaceSize(const Size(390, 844));
+      final cache = await Directory('build/verification/release-cache')
+          .create(recursive: true);
+      const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        pathProvider,
+        (_) async => cache.absolute.path,
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(pathProvider, null));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       await (FontLoader('sans-serif')..addFont(
