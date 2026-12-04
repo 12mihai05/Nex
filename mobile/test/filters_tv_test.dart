@@ -429,7 +429,7 @@ void main() {
           container: container,
           child: MaterialApp(
             theme: NexTheme.light,
-            home: const TvScreen(initialGuide: true),
+            home: const TvScreen(),
           ),
         ),
       );

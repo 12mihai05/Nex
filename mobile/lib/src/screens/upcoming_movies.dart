@@ -9,8 +9,9 @@ import '../data/api_client.dart';
 import '../data/countries.dart';
 
 class UpcomingMovies extends ConsumerStatefulWidget {
-  const UpcomingMovies({super.key, this.onClose});
+  const UpcomingMovies({super.key, this.onClose, this.bottomClearance = 0});
   final VoidCallback? onClose;
+  final double bottomClearance;
   @override
   ConsumerState<UpcomingMovies> createState() => _UpcomingMoviesState();
 }
@@ -194,7 +195,9 @@ class _UpcomingMoviesState extends ConsumerState<UpcomingMovies>
                   child: const Text('Show more'),
                 ),
               ),
-            const SliverToBoxAdapter(child: SizedBox(height: 24)),
+            SliverToBoxAdapter(
+              child: SizedBox(height: 24 + widget.bottomClearance),
+            ),
           ],
         ),
       ),

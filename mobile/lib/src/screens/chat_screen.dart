@@ -17,14 +17,27 @@ import '../widgets/knowledge_answer.dart';
 import '../widgets/assistant_prose.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
-  const ChatScreen({super.key, this.active = true});
+  const ChatScreen({
+    super.key,
+    this.active = true,
+    this.initialDraft = TextEditingValue.empty,
+    this.onDraftChanged,
+    this.onClose,
+    this.onResize,
+    this.expanded = false,
+  });
   final bool active;
+  final TextEditingValue initialDraft;
+  final ValueChanged<TextEditingValue>? onDraftChanged;
+  final VoidCallback? onClose, onResize;
+  final bool expanded;
   @override
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
 }
 
 class _ChatScreenState extends ConsumerState<ChatScreen> {
-  final input = TextEditingController();
+  late final input = TextEditingController.fromValue(widget.initialDraft)
+    ..addListener(_rememberDraft);
   final scroll = ScrollController();
   @override
   void initState() {
@@ -64,6 +77,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     super.dispose();
   }
 
+  void _rememberDraft() => widget.onDraftChanged?.call(
+    input.value.copyWith(composing: TextRange.empty),
+  );
+
   Future<void> send([String? prompt]) async {
     final controller = ref.read(appControllerProvider.notifier);
     if (controller.chatRestoring || controller.chatRestoreError != null) return;
@@ -80,7 +97,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (prompt == null) input.clear();
     await ref.read(appControllerProvider.notifier).sendChat(text);
     await Future<void>.delayed(const Duration(milliseconds: 80));
-    if (scroll.hasClients) {
+    if (mounted && scroll.hasClients) {
       scroll.animateTo(
         scroll.position.maxScrollExtent,
         duration: const Duration(milliseconds: 280),
@@ -126,8 +143,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final controller = ref.read(appControllerProvider.notifier);
     return Scaffold(
       appBar: NexTopBar(
-        title: 'Ask Nex',
+        title: widget.onClose == null ? 'Ask Nex' : 'Chat',
         showSearch: false,
+        showProfile: widget.onClose == null,
+        showMark: widget.onClose == null,
+        automaticallyImplyLeading: widget.onClose == null,
         extraActions: [
           IconButton(
             tooltip: 'What can Nex do?',
@@ -139,6 +159,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             onPressed: state.busy ? null : clearChat,
             icon: const Icon(Icons.delete_outline_rounded),
           ),
+          if (widget.onResize != null)
+            IconButton(
+              tooltip: widget.expanded ? 'Collapse Chat' : 'Expand Chat',
+              onPressed: widget.onResize,
+              icon: Icon(
+                widget.expanded ? Icons.fullscreen_exit : Icons.fullscreen,
+              ),
+            ),
+          if (widget.onClose != null)
+            IconButton(
+              tooltip: 'Close Chat',
+              onPressed: widget.onClose,
+              icon: const Icon(Icons.close),
+            ),
         ],
       ),
       body: Column(
@@ -184,6 +218,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             child: state.chatMessages.isEmpty
                 ? _EmptyChat(onPrompt: send)
                 : ListView.separated(
+                    key: const PageStorageKey('chat-conversation'),
                     controller: scroll,
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
                     itemCount: state.chatMessages.length + (state.busy ? 1 : 0),
