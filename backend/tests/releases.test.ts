@@ -258,6 +258,42 @@ it('inbox pagination has stable non-overlapping batches and read does not reorde
     expect(new Set([...page1.items,...page2.items].map(i=>i.id)).size).toBe(35);
   }finally{client.close();}
 });
+it('formats known legacy inbox events by date and kind while preserving unclassified prose',async()=>{
+  const {client,db}=await database();
+  const tracking=new ReleaseTracking(new FixtureTmdbRepository(),db);
+  try{
+    await db.insert(schema.user).values({id:'a',name:'A',email:'a@example.test'});
+    await db.insert(schema.releaseSubscriptions).values([
+      {id:'cinema',userId:'a',mediaType:'movie',tmdbId:1,kind:'cinema',country:'RO'},
+      {id:'digital',userId:'a',mediaType:'movie',tmdbId:1,kind:'digital',country:'RO'},
+      {id:'series',userId:'a',mediaType:'series',tmdbId:2,kind:'season',country:'RO'},
+    ]);
+    const examples=[
+      {id:'initial',subscriptionId:'cinema',eventKey:'cinema:RO',releaseDate:'2026-05-03',body:'Cinema release in RO: 2026-05-03.'},
+      {id:'return',subscriptionId:'cinema',eventKey:'cinema:RO:reissue:2028-02-29',releaseDate:'2028-02-29',body:'An older message.'},
+      {id:'digital',subscriptionId:'digital',eventKey:'digital:RO',releaseDate:'2026-03-05',body:'Digital release in RO: 2026-03-05.'},
+      {id:'legacy',subscriptionId:'cinema',eventKey:'unknown-id',releaseDate:'2028-02-29',body:'An unclassified message.'},
+    ];
+    await db.insert(schema.releaseNotifications).values([
+      ...examples.map(row=>({...row,mediaType:'movie' as const,tmdbId:1,userId:'a',country:'RO',title:'Film'})),
+      {id:'season',subscriptionId:'series',userId:'a',country:'RO',mediaType:'series',tmdbId:2,title:'Series',
+        eventKey:'season:4',releaseDate:'2026-05-03',body:'Season 4 premiered on 2026-05-03.'},
+    ]);
+    const {items}=await tracking.inbox('a','RO',0,true);
+    const byId=Object.fromEntries(items.map(item=>[item.id,item]));
+    expect(byId.initial).toMatchObject({
+      body:'In cinemas in Romania from 3 May 2026.',releaseDate:'2026-05-03',
+      release:{kind:'cinema',countryName:'Romania',reissue:false},
+    });
+    expect(byId.return?.body).toBe('Back in cinemas in Romania from 29 February 2028.');
+    expect(byId.digital?.body).toBe('Digital release in Romania on 5 March 2026.');
+    expect(byId.season).toMatchObject({body:'Season 4 premiered on 3 May 2026.',release:{season:4,countryName:null}});
+    expect(byId.legacy?.body).toBe('An unclassified message.');
+    expect(byId.legacy).not.toHaveProperty('release');
+    expect((await db.select().from(schema.releaseNotifications)).find(row=>row.id==='initial')?.body)
+      .toBe('Cinema release in RO: 2026-05-03.');
+  }finally{client.close();}
+});
 it('search repairs a narrow typo without filtering unreleased/unavailable titles',async()=>{
   const {client,db}=await database();
   try{

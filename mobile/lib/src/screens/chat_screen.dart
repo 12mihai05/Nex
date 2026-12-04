@@ -8,6 +8,7 @@ import '../core/theme.dart';
 import '../models/chat_message.dart';
 import '../models/tv_program.dart';
 import '../state/app_controller.dart';
+import '../core/date_labels.dart';
 import '../widgets/content_card.dart';
 import '../widgets/top_bar.dart';
 import '../widgets/nex_notice.dart';
@@ -578,7 +579,7 @@ class _ChatTvCard extends StatelessWidget {
         const SizedBox(height: 5),
         Text(
           [
-            '${TimeOfDay.fromDateTime(program.startsAt).format(context)} – ${TimeOfDay.fromDateTime(program.endsAt).format(context)}',
+            '${localTimeLabel(program.startsAt)} – ${localTimeLabel(program.endsAt)}',
             ?program.durationLabel,
           ].join(' · '),
           style: Theme.of(context).textTheme.bodySmall,

@@ -373,7 +373,7 @@ export class LiveTmdbRepository implements TmdbRepository {
   }
   async season(id:number,number:number):Promise<SeasonExtras> {
     const data=await this.request<Record<string,unknown>>(`/tv/${id}/season/${number}`,{append_to_response:"videos",language:"en-US",include_video_language:"en,null"});
-    const episodes=Array.isArray(data.episodes)?data.episodes.flatMap(e=>{const p=episodeSchema.safeParse(e);return p.success?[{number:p.data.episode_number,name:p.data.name,runtimeMinutes:p.data.runtime||null,rating:p.data.vote_count?p.data.vote_average??null:null,airDate:p.data.air_date||null}]:[];}):[];
+    const episodes=Array.isArray(data.episodes)?data.episodes.flatMap(e=>{const p=episodeSchema.safeParse(e);return p.success?[{number:p.data.episode_number,name:p.data.name,runtimeMinutes:p.data.runtime||null,rating:p.data.vote_count?p.data.vote_average??null:null,airDate:releaseDate(p.data.air_date)}]:[];}):[];
     let videos=normalizeVideos(data.videos);
     if(!videos.length)videos=normalizeVideos(await this.request(`/tv/${id}/season/${number}/videos`,{language:""}));
     return {videos,episodes};

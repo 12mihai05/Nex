@@ -214,7 +214,7 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(find.byType(ContentCard), findsOneWidget);
-      expect(find.textContaining('Dec 18, 2026'), findsOneWidget);
+      expect(find.textContaining('18 Dec 2026'), findsOneWidget);
       expect(api.pages, [1]);
       expect(tester.takeException(), isNull);
     },
@@ -294,7 +294,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.textContaining('Dec 18, 2026'), findsOneWidget);
+      expect(find.textContaining('18 December 2026'), findsOneWidget);
+      expect(find.text('Release dates · Romania'), findsOneWidget);
       await tester.tap(find.widgetWithText(OutlinedButton, 'Cinema'));
       await tester.pump();
       expect(api.followed, isTrue);

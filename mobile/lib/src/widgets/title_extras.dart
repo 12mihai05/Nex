@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 
+import '../core/date_labels.dart';
 import '../core/runtime_label.dart';
 import '../services/trailer_launcher.dart';
 import 'nex_notice.dart';
@@ -54,10 +54,8 @@ class _TitleExtrasState extends ConsumerState<TitleExtras> {
 
   String? openingTrailer;
   final launcher = TrailerLauncher();
-  String dateLabel(dynamic value) {
-    final date = DateTime.tryParse(value?.toString() ?? '');
-    return date == null ? '' : DateFormat.yMMMd().format(date);
-  }
+  String dateLabel(Object? value) =>
+      value is String ? calendarDateLabel(value) ?? '' : '';
 
   @override
   void initState() {

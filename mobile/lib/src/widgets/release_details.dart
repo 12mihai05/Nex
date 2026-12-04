@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 
+import '../core/date_labels.dart';
+import '../data/countries.dart';
 import '../models/content.dart';
 import '../state/app_controller.dart';
 import '../services/release_notification_service.dart';
@@ -9,10 +10,8 @@ import 'nex_notice.dart';
 import 'skeleton.dart';
 import 'cinema_details.dart';
 
-String displayReleaseDate(String? value) {
-  final date = DateTime.tryParse(value ?? '');
-  return date == null ? 'Date not listed yet' : DateFormat.yMMMd().format(date);
-}
+String displayReleaseDate(String? value) =>
+    calendarDateLabel(value) ?? 'Date not listed yet';
 
 class ReleaseDetails extends ConsumerStatefulWidget {
   const ReleaseDetails({super.key, required this.item});
@@ -141,6 +140,8 @@ class _ReleaseDetailsState extends ConsumerState<ReleaseDetails> {
         );
       }
       final data = snapshot.data ?? {};
+      final countryCode = data['country'] as String?;
+      final country = watchingCountries[countryCode] ?? countryCode;
       final cinema = data['cinema'] as Map?;
       final hasCinema = (cinema?['listings'] as List? ?? []).any(
         (r) => r['status'] == 'listed' || r['status'] == 'upcoming',
@@ -212,7 +213,9 @@ class _ReleaseDetailsState extends ConsumerState<ReleaseDetails> {
             Text(
               widget.item.mediaType == MediaType.series
                   ? 'Coming next'
-                  : 'Release dates · ${data['country'] ?? ''}',
+                  : country == null
+                  ? 'Release dates'
+                  : 'Release dates · $country',
               style: Theme.of(context).textTheme.titleLarge,
             ),
             if (releases.isEmpty && !hasCinema)

@@ -1,12 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 
+import '../core/date_labels.dart';
 import '../state/app_controller.dart';
 import '../services/release_notification_service.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/nex_notice.dart';
+
+String _inboxSubtitle(Map<String, dynamic> item) {
+  final body = item['body'] as String;
+  final received = DateTime.tryParse(item['createdAt'] as String? ?? '');
+  return received == null ? body : '$body\n${localDateLabel(received)}';
+}
 
 class NotificationsScreen extends ConsumerStatefulWidget {
   const NotificationsScreen({super.key});
@@ -164,9 +170,7 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
                   ),
                   subtitle: Padding(
                     padding: const EdgeInsets.only(top: 6),
-                    child: Text(
-                      '${item['body']}\n${DateFormat.yMMMd().format(DateTime.parse(item['createdAt'] as String).toLocal())}',
-                    ),
+                    child: Text(_inboxSubtitle(item)),
                   ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => open(item),

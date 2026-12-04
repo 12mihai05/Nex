@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
+
+import '../core/date_labels.dart';
 
 import '../models/content.dart';
 import '../models/tv_program.dart';
@@ -88,7 +89,7 @@ class _TitleBroadcastsState extends ConsumerState<TitleBroadcasts> {
                   leading: Icon(p.isLive ? Icons.live_tv : Icons.tv_outlined),
                   title: Text(broadcastLabel(p)),
                   subtitle: Text(
-                    '${p.isLive ? 'LIVE · ' : ''}${DateFormat.MMMd().add_Hm().format(p.startsAt)}–${DateFormat.Hm().format(p.endsAt)}\n${p.title}',
+                    '${p.isLive ? 'LIVE · ' : ''}${localDateTimeLabel(p.startsAt)} – ${localTimeLabel(p.endsAt)}\n${p.title}',
                   ),
                   isThreeLine: true,
                 ),
@@ -101,14 +102,15 @@ class _TitleBroadcastsState extends ConsumerState<TitleBroadcasts> {
 }
 
 String broadcastLabel(TvProgram program, {DateTime? now}) {
-  final today = now ?? DateTime.now();
-  if (!program.startsAt.isAfter(today) && program.endsAt.isAfter(today)) {
+  final today = (now ?? DateTime.now()).toLocal();
+  final start = program.startsAt.toLocal();
+  if (!start.isAfter(today) && program.endsAt.isAfter(today)) {
     return 'Live now on ${program.channel}';
   }
   final days = DateTime.utc(
-    program.startsAt.year,
-    program.startsAt.month,
-    program.startsAt.day,
+    start.year,
+    start.month,
+    start.day,
   ).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
   final when = days <= 0
       ? 'Today'

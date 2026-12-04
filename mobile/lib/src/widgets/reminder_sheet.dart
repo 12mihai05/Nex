@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 
+import '../core/date_labels.dart';
 import '../models/tv_program.dart';
 
 class ReminderSheet extends StatefulWidget {
@@ -75,7 +75,7 @@ class _ReminderSheetState extends State<ReminderSheet> {
             style: Theme.of(context).textTheme.titleMedium,
           ),
           Text(
-            '${widget.program.channel} · ${DateFormat.MMMd().add_Hm().format(widget.program.startsAt)}',
+            '${widget.program.channel} · ${localDateTimeLabel(widget.program.startsAt)}',
           ),
           const SizedBox(height: 24),
           Wrap(
@@ -133,9 +133,7 @@ class _ReminderSheetState extends State<ReminderSheet> {
                   const Icon(Icons.notifications_outlined),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: Text(
-                      'Notify me ${DateFormat.MMMd().add_Hm().format(time)}',
-                    ),
+                    child: Text('Notify me on ${localDateTimeLabel(time)}'),
                   ),
                 ],
               ),

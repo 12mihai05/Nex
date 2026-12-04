@@ -140,8 +140,8 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('Cinema City'), findsOneWidget);
           expect(find.text('Cineplexx'), findsOneWidget);
-          expect(find.text('Cinema run Nov 27, 2026'), findsOneWidget);
-          expect(find.text('Cinema run Dec 4, 2026'), findsOneWidget);
+          expect(find.text('Cinema run 27 November 2026'), findsOneWidget);
+          expect(find.text('Cinema run 4 December 2026'), findsOneWidget);
           expect(find.textContaining('no upcoming local date'), findsNothing);
           expect(
             find.text('Notify me'),

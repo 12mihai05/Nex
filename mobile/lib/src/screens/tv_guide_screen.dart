@@ -7,8 +7,8 @@ import 'package:flutter/material.dart';
 import '../widgets/nex_search_field.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 
+import '../core/date_labels.dart';
 import '../data/api_client.dart';
 import '../data/demo_data.dart';
 import '../models/tv_program.dart';
@@ -494,7 +494,7 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
                     ? 'Today'
                     : i == 1
                     ? 'Tomorrow'
-                    : DateFormat('EEE d').format(d),
+                    : localWeekdayLabel(d),
               ),
               selected: DateUtils.isSameDay(d, current),
               onSelected: (_) {
@@ -665,7 +665,7 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
                           ),
                           const Spacer(),
                           Text(
-                            '${DateFormat.Hm().format(p.startsAt)} – ${DateFormat.Hm().format(p.endsAt)}',
+                            '${localTimeLabel(p.startsAt)} – ${localTimeLabel(p.endsAt)}',
                             maxLines: 1,
                             overflow: TextOverflow.clip,
                             style: Theme.of(context).textTheme.labelSmall
@@ -783,7 +783,7 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
                         .add(Duration(minutes: (x / pixelsPerMinute).floor()))
                         .toLocal();
                     return Text(
-                      '${DateFormat.MMMEd().format(time)} · ${time.timeZoneName}',
+                      '${localWeekdayLabel(time)} · ${time.timeZoneName}',
                       style: Theme.of(context).textTheme.labelSmall,
                     );
                   },
@@ -798,7 +798,7 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
                 child: Text(
                   syncStale
                       ? 'The guide is waiting for an update. Some listings may be missing.'
-                      : 'Listings through ${DateFormat.MMMd().add_Hm().format(coverageEnd!)}. Coverage varies by channel.',
+                      : 'Listings through ${localDateTimeLabel(coverageEnd!)}. Coverage varies by channel.',
                   style: Theme.of(context).textTheme.labelSmall,
                 ),
               ),
@@ -829,9 +829,7 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
                       itemBuilder: (_, i) => SizedBox(
                         width: 90,
                         child: Text(
-                          DateFormat.Hm().format(
-                            start.add(Duration(minutes: i * 30)).toLocal(),
-                          ),
+                          localTimeLabel(start.add(Duration(minutes: i * 30))),
                         ),
                       ),
                     ),

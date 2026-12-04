@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/date_labels.dart';
 import 'nex_notice.dart';
 
 /// Factual national-chain listings. This is not a venue/showtime schedule.
@@ -76,11 +76,9 @@ class CinemaDetails extends StatelessWidget {
     final variant = row['variant'] as String?;
     final suffix = variant == null ? '' : ' · $variant';
     if (row['status'] == 'listed') return 'In cinemas now$suffix';
-    final date = DateTime.tryParse(row['date'] as String? ?? '');
+    final date = calendarDateLabel(row['date'] as String?);
     final label = row['dateKind'] == 'reissue' ? 'Cinema run' : 'Expected';
-    return date == null
-        ? 'Date not listed yet$suffix'
-        : '$label ${DateFormat.yMMMd().format(date)}$suffix';
+    return date == null ? 'Date not listed yet$suffix' : '$label $date$suffix';
   }
 
   Future<void> _open(BuildContext context, String value) async {

@@ -28,7 +28,7 @@ class InboxApi extends MutableApi {
               {
                 'id': 'notification',
                 'title': 'A new season',
-                'body': 'Season 2 premiered today.',
+                'body': 'Season 2 premiered on 10 October 2026.',
                 'mediaType': 'series',
                 'tmdbId': 42,
                 'readAt': null,
@@ -47,6 +47,7 @@ class InboxApi extends MutableApi {
 
 class LocalNotifications extends NotificationService {
   int shown = 0, cancelled = 0;
+  String? bodyShown;
   bool fail = false;
   @override
   Future<String?> initialReleasePath() async => null;
@@ -62,6 +63,7 @@ class LocalNotifications extends NotificationService {
     required String body,
   }) async {
     if (fail) throw StateError('Permission denied');
+    bodyShown = body;
     shown++;
   }
 
@@ -85,6 +87,7 @@ void main() {
       expect(await service.enable(), isTrue);
       await service.start(api, (_) {});
       expect(local.shown, 1);
+      expect(local.bodyShown, 'Season 2 premiered on 10 October 2026.');
       expect(api.acknowledgements, 1);
       await service.sync();
       expect(local.shown, 1);
@@ -143,6 +146,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Notifications'), findsOneWidget);
     expect(find.text('A new season'), findsOneWidget);
+    expect(
+      find.textContaining('Season 2 premiered on 10 October 2026.'),
+      findsOneWidget,
+    );
     expect(find.textContaining('app stays closed'), findsOneWidget);
     expect(api.acknowledgements, 0);
   });

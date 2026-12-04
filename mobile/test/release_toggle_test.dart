@@ -154,7 +154,9 @@ void main() {
       addTearDown(container.dispose);
       await tester.pumpWidget(screen(container, movie(1)));
       await tester.pumpAndSettle();
-      final dateElement = tester.element(find.text('Expected Dec 18, 2026'));
+      final dateElement = tester.element(
+        find.text('Expected 18 December 2026'),
+      );
 
       await tester.tap(alert('Cinema'));
       await tester.pump();
@@ -166,7 +168,7 @@ void main() {
       );
       expect(find.byType(NexSkeleton), findsNothing);
       expect(
-        tester.element(find.text('Expected Dec 18, 2026')),
+        tester.element(find.text('Expected 18 December 2026')),
         same(dateElement),
       );
       expect(api.reads, 1);
@@ -181,7 +183,7 @@ void main() {
       expect(isOn(tester, 'Cinema'), isTrue);
       expect(isOn(tester, 'Digital'), isFalse);
       expect(api.reads, 1);
-      expect(find.text('Expected Dec 18, 2026'), findsOneWidget);
+      expect(find.text('Expected 18 December 2026'), findsOneWidget);
 
       await tester.tap(alert('Cinema'));
       await tester.pump();
