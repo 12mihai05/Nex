@@ -31,6 +31,28 @@ class Availability {
   );
 }
 
+typedef ProviderEdition = ({
+  String title,
+  String provider,
+  String region,
+  Uri url,
+});
+
+ProviderEdition? _providerEdition(Object? json) {
+  if (json case {
+    'title': final String title,
+    'provider': final String provider,
+    'region': final String region,
+    'url': final String url,
+  }) {
+    final uri = Uri.tryParse(url);
+    if (uri != null && uri.isScheme('https') && uri.host.isNotEmpty) {
+      return (title: title, provider: provider, region: region, url: uri);
+    }
+  }
+  return null;
+}
+
 class ContentItem {
   const ContentItem({
     required this.id,
@@ -41,6 +63,8 @@ class ContentItem {
     required this.moods,
     required this.availability,
     this.originalTitle,
+    this.matchedTitle,
+    this.providerEdition,
     this.year,
     this.runtimeMinutes,
     this.seasonCount,
@@ -64,6 +88,8 @@ class ContentItem {
   final MediaType mediaType;
   final String title;
   final String? originalTitle;
+  final String? matchedTitle;
+  final ProviderEdition? providerEdition;
   final String overview;
   final int? year;
   final int? runtimeMinutes;
@@ -129,6 +155,8 @@ class ContentItem {
         : MediaType.movie,
     title: json['title'] as String,
     originalTitle: json['originalTitle'] as String?,
+    matchedTitle: json['matchedTitle'] as String?,
+    providerEdition: _providerEdition(json['providerEdition']),
     overview: json['overview'] as String? ?? '',
     year: json['year'] as int?,
     runtimeMinutes: json['runtimeMinutes'] as int?,

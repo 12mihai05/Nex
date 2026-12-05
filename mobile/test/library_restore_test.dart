@@ -2,9 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nex/src/data/api_client.dart';
 import 'package:nex/src/models/content.dart';
+import 'package:nex/src/models/tv_program.dart';
 import 'package:nex/src/state/app_controller.dart';
 
 class OfflineCatalogApi extends NexApiClient {
+  @override
+  Future<TitleAirings> titleAirings(String type, int id) async =>
+      (programs: <TvProgram>[], serverNow: DateTime.now().toUtc());
   @override
   Future<bool> hasStoredSession() async => true;
   @override

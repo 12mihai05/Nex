@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,6 +8,7 @@ import '../models/content.dart';
 import '../models/people.dart';
 import '../state/app_controller.dart';
 import '../widgets/artwork.dart';
+import '../widgets/nex_search_field.dart';
 import '../widgets/people_search.dart';
 import '../widgets/person_portrait.dart';
 
@@ -24,9 +27,13 @@ class _PersonFilmographyScreenState
     extends ConsumerState<PersonFilmographyScreen> {
   late PersonSummary? person = widget.preview;
   final credits = <FilmographyCredit>[];
+  final scroll = ScrollController();
+  final search = TextEditingController();
+  final coStars = <PersonSummary>[];
+  Timer? debounce;
+  String query = '';
   List<FilmographyGenre> genreOptions = [];
   FilmographyGenre? genre;
-  PersonSummary? coStar;
   String mediaType = 'any';
   String? next;
   int generation = 0;
@@ -35,19 +42,57 @@ class _PersonFilmographyScreenState
   @override
   void initState() {
     super.initState();
+    scroll.addListener(prefetch);
     load();
+  }
+
+  @override
+  void dispose() {
+    debounce?.cancel();
+    scroll.dispose();
+    search.dispose();
+    super.dispose();
+  }
+
+  void prefetch() {
+    if (loading || failed || next == null || !scroll.hasClients) return;
+    if (scroll.position.extentAfter < scroll.position.viewportDimension) {
+      load(more: true);
+    }
+  }
+
+  void resetResults() {
+    loading = true;
+    failed = false;
+    next = null;
+    credits.clear();
+  }
+
+  void searchChanged(String value) {
+    final term = value.trim();
+    if (query == term) return;
+    query = term;
+    debounce?.cancel();
+    generation++;
+    setState(resetResults);
+    if (term.isEmpty) {
+      load();
+    } else {
+      debounce = Timer(const Duration(milliseconds: 300), () => load());
+    }
   }
 
   Future<void> load({bool more = false}) async {
     if (more && (loading || next == null)) return;
+    debounce?.cancel();
     final after = more ? next : null;
     final ticket = ++generation;
     setState(() {
-      loading = true;
-      failed = false;
-      if (!more) {
-        next = null;
-        credits.clear();
+      if (more) {
+        loading = true;
+        failed = false;
+      } else {
+        resetResults();
       }
     });
     try {
@@ -57,7 +102,8 @@ class _PersonFilmographyScreenState
             widget.id,
             mediaType: mediaType,
             genre: genre?.id,
-            coStar: coStar?.id,
+            coStars: coStars.map((person) => person.id),
+            query: query,
             after: after,
           );
       if (!mounted || ticket != generation) return;
@@ -70,6 +116,9 @@ class _PersonFilmographyScreenState
         );
         next = result.next == after ? null : result.next;
         loading = false;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ticket == generation) prefetch();
       });
     } catch (_) {
       if (!mounted || ticket != generation) return;
@@ -129,6 +178,7 @@ class _PersonFilmographyScreenState
               Expanded(
                 child: PeopleSearch(
                   excludedId: widget.id,
+                  excludedIds: coStars.map((person) => person.id).toSet(),
                   onPick: (person) => Navigator.pop(context, person),
                   autofocus: false,
                 ),
@@ -138,15 +188,17 @@ class _PersonFilmographyScreenState
         ),
       ),
     );
-    if (!mounted || selected == null || selected.id == coStar?.id) return;
-    coStar = selected;
+    if (!mounted || selected == null) return;
+    coStars.add(selected);
     load();
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(person?.name ?? 'Filmography')),
+    appBar: AppBar(title: const Text('Filmography')),
     body: CustomScrollView(
+      controller: scroll,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
         if (person case final actor?)
           SliverToBoxAdapter(
@@ -162,7 +214,7 @@ class _PersonFilmographyScreenState
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      'Filmography',
+                      actor.name,
                       style: Theme.of(context).textTheme.headlineSmall,
                     ),
                   ),
@@ -177,6 +229,15 @@ class _PersonFilmographyScreenState
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: NexSearchField(
+                      controller: search,
+                      onChanged: searchChanged,
+                      hintText: 'Search filmography',
+                      maxLength: 120,
+                    ),
+                  ),
                   Wrap(
                     spacing: 7,
                     runSpacing: 4,
@@ -216,7 +277,7 @@ class _PersonFilmographyScreenState
                               ? null
                               : pickGenre,
                         ),
-                      if (coStar case final active?)
+                      for (final active in coStars)
                         InputChip(
                           avatar: const Icon(Icons.people_outline),
                           label: Text(
@@ -224,21 +285,21 @@ class _PersonFilmographyScreenState
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          onPressed: pickCoStar,
                           onDeleted: () {
-                            coStar = null;
+                            coStars.remove(active);
                             load();
                           },
-                        )
-                      else
-                        ActionChip(
-                          avatar: const Icon(Icons.people_outline),
-                          label: const Text('Co-star'),
-                          onPressed: pickCoStar,
                         ),
+                      ActionChip(
+                        avatar: const Icon(Icons.person_add_outlined),
+                        label: Text(
+                          coStars.isEmpty ? 'Co-star' : 'Add co-star',
+                        ),
+                        onPressed: pickCoStar,
+                      ),
                     ],
                   ),
-                  if (coStar != null && mediaType != 'movie')
+                  if (coStars.isNotEmpty && mediaType != 'movie')
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Text(
@@ -297,14 +358,9 @@ class _PersonFilmographyScreenState
                     )
                   : credits.isEmpty
                   ? Text(
-                      coStar != null
+                      coStars.isNotEmpty
                           ? 'No shared cast credits match these filters.'
                           : 'No cast credits match these filters.',
-                    )
-                  : next != null
-                  ? OutlinedButton(
-                      onPressed: () => load(more: true),
-                      child: const Text('Load more'),
                     )
                   : null,
             ),

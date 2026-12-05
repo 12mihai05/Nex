@@ -10,10 +10,12 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../models/content.dart';
 import '../models/cast_credit.dart';
 import '../models/people.dart';
+import '../models/tv_program.dart';
 import '../services/release_notification_service.dart';
 
 typedef TitleSearchPage = ({List<ContentItem> items, bool hasMore});
 typedef PeopleSearchPage = ({List<PersonSummary> people, bool hasMore});
+typedef TitleAirings = ({List<TvProgram> programs, DateTime serverNow});
 
 class NexApiClient {
   NexApiClient({FlutterSecureStorage? storage, Dio? client})
@@ -341,6 +343,23 @@ class NexApiClient {
 
   Future<void> prepareTv() => _dio.post<void>('/api/tv/prepare');
 
+  Future<TitleAirings> titleAirings(String type, int id) async {
+    final response = (await _dio.get<Map<String, dynamic>>(
+      '/api/title/$type/$id/broadcasts',
+    )).data!;
+    final meta = response['meta'] as Map?;
+    return (
+      programs: (response['data'] as List)
+          .map(
+            (row) => TvProgram.fromJson((row as Map).cast<String, dynamic>()),
+          )
+          .toList(),
+      serverNow:
+          DateTime.tryParse(meta?['serverNow'] as String? ?? '')?.toUtc() ??
+          DateTime.now().toUtc(),
+    );
+  }
+
   Future<Map<String, dynamic>> object(String path) async =>
       ((await _dio.get<Map<String, dynamic>>(path)).data!['data'] as Map)
           .cast<String, dynamic>();
@@ -447,6 +466,8 @@ class NexApiClient {
     String mediaType = 'any',
     int? genre,
     int? coStar,
+    Iterable<int> coStars = const [],
+    String? query,
     String? after,
   }) async {
     final url = Uri(
@@ -455,6 +476,8 @@ class NexApiClient {
         'mediaType': mediaType,
         if (genre != null) 'genre': '$genre',
         if (coStar != null) 'coStar': '$coStar',
+        if (coStars.isNotEmpty) 'coStars': coStars.join(','),
+        if (query != null && query.isNotEmpty) 'q': query,
         'after': ?after,
       },
     );

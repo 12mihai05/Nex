@@ -140,7 +140,8 @@ export class ChatService {
       ? await Promise.all([this.users.getRecommendationState(userId),this.users.getSessionContext(userId,sessionId),this.users.recentDisplayedItems(userId,sessionId),this.users.sessionRecommendationKeys(userId,sessionId)])
       : [await this.users.getRecommendationState(userId),await this.users.getSessionContext(userId,sessionId),await this.users.recentDisplayedItems(userId,sessionId),await this.users.sessionRecommendationKeys(userId,sessionId)] as const;
     const requestedCountry=explicitCountry(message);
-    const state={...storedState,country:requestedCountry??storedState.country,timezone:requestedCountry?countryTimezones[requestedCountry]??storedState.timezone:storedState.timezone};
+    const state={...storedState,country:requestedCountry??storedState.country};
+    const tvTimezone=countryTimezones[state.country]??'UTC';
     const followup=tvFollowup(message);
     if(followup!==null){
       const context=tvContextSchema.safeParse(savedContext.tv);
@@ -153,13 +154,14 @@ export class ChatService {
         intro=result.stale?'That listing has changed or expired. Please check the channel’s schedule again.':programs.length?`After ${references[0]!.title} on ${programs[0]!.channel.name} · ${new Intl.DateTimeFormat('en-GB',{timeZone:context.data.timezone,dateStyle:'medium',timeStyle:'short'}).format(programs[0]!.startAt)}`:'No next listing is available for that channel in the following 48 hours. I haven’t substituted another channel.';
         await this.users.setSessionContext(userId,sessionId,{...savedContext,tv:programs.length?{...context.data,programs:programs.map(p=>({id:p.id,title:p.title,startAt:p.startAt.toISOString()}))}:undefined});
       }
-      const blocks:ChatBlock[]=[{type:'text',content:intro},...(programs.length?[{type:'tv_carousel' as const,items:programs}]:[])];
+      const country=context.success?context.data.country:state.country;
+      const blocks:ChatBlock[]=[{type:'text',content:intro},...(programs.length?[{type:'tv_carousel' as const,items:programs.map(p=>({...p,country}))}]:[])];
       const id=await this.users.addConversationMessage(userId,sessionId,'assistant',intro,blocks);
       await this.users.saveDisplayedReferences(userId,sessionId,id,programs.map(p=>broadcastReference(p,context.success?context.data.country:state.country)));
       return {sessionId,blocks};
     }
     const mightBeTv=!route&&/\b(tv|television|channel|broadcast|on|pe|canal)\b|\b(?:at|la)\s*\d/i.test(message);
-    const scope=mightBeTv?requestedTvScope(message,await this.epg.chatChannels(state.country),state.timezone):null;
+    const scope=mightBeTv?requestedTvScope(message,await this.epg.chatChannels(state.country),tvTimezone):null;
     if(scope){
       // A new TV question replaces the old anchor even when it cannot be resolved.
       await this.users.setSessionContext(userId,sessionId,{...savedContext,tv:undefined,filter:undefined});
@@ -167,9 +169,9 @@ export class ChatService {
       const pages=await Promise.all((scope.channelIds.length?scope.channelIds:[undefined]).map(channelId=>this.epg.listWindow(scope.start,scope.end,state.country,userId,channelId?{channelId}:{})));
       const unique=new Map(pages.flat().map(p=>[`${p.title}:${+p.startAt}:${p.channel.name.replace(/\s+(?:HD|SD)$/i,'')}`,p]));
       const programs=[...unique.values()].sort((a,b)=>+a.startAt-+b.startAt).slice(0,12);
-      await this.users.setSessionContext(userId,sessionId,{...savedContext,filter:undefined,tv:{country:state.country,timezone:state.timezone,programs:programs.map(p=>({id:p.id,title:p.title,startAt:p.startAt.toISOString()}))}});
+      await this.users.setSessionContext(userId,sessionId,{...savedContext,filter:undefined,tv:{country:state.country,timezone:tvTimezone,programs:programs.map(p=>({id:p.id,title:p.title,startAt:p.startAt.toISOString()}))}});
       const intro=programs.length?`On ${scope.channelName??'TV'}, ${scope.label.replace(/ \([^)]*\)/g,'')}:`:`I couldn’t find a listing for ${scope.channelName??'that channel'} at that time.`;
-      const blocks:ChatBlock[]=[{type:'text',content:intro},...(programs.length?[{type:'tv_carousel' as const,items:programs}]:[])];
+      const blocks:ChatBlock[]=[{type:'text',content:intro},...(programs.length?[{type:'tv_carousel' as const,items:programs.map(p=>({...p,country:state.country}))}]:[])];
       const id=await this.users.addConversationMessage(userId,sessionId,'assistant',intro,blocks);
       await this.users.saveDisplayedReferences(userId,sessionId,id,programs.map(p=>broadcastReference(p,state.country)));
       return {sessionId,blocks};
@@ -194,11 +196,11 @@ export class ChatService {
     }
     await this.users.setSessionContext(userId,sessionId,{...savedContext,filter:safeQuery,country:state.country});
     if (safeQuery.tvWindow || /\b(tv|television|live)\b/i.test(broadcastMessage)) {
-      const window=tvWindow(safeQuery.tvWindow,state.timezone);
+      const window=tvWindow(safeQuery.tvWindow,tvTimezone);
       const programs = (await this.epg.listWindow(window.start,window.end,state.country,userId)).filter(p=>safeQuery.tvWindow!=="tomorrow"||p.startAt>=window.start).slice(0,12);
       const intro = programs.length ? `Here’s the ${safeQuery.tvWindow ?? "upcoming"} TV schedule for ${state.country}.` : "I couldn’t find TV entries in the requested EPG window.";
       const blocks: ChatBlock[] = programs.length
-        ? [{ type: "text", content: intro }, { type: "tv_carousel", items: programs }, { type: "quick_actions", actions: ["Only movies", "Starting in the next hour", "Something on streaming"] }]
+        ? [{ type: "text", content: intro }, { type: "tv_carousel", items: programs.map(p=>({...p,country:state.country})) }, { type: "quick_actions", actions: ["Only movies", "Starting in the next hour", "Something on streaming"] }]
         : [{ type: "empty_state", title: "No TV schedule available", message: "Streaming discovery is still available." }];
       const assistantId = await this.users.addConversationMessage(userId, sessionId, "assistant", intro, blocks);
       await this.users.saveDisplayedReferences(userId, sessionId, assistantId, programs.map(p=>broadcastReference(p,state.country)));

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:nex/src/data/demo_data.dart';
+import 'package:nex/src/data/api_client.dart';
 import 'package:nex/src/state/app_controller.dart';
 
 import 'stable_discovery_test.dart' show MutableApi;
@@ -10,32 +11,55 @@ import 'package:nex/src/models/tv_program.dart';
 import 'package:nex/src/widgets/reminder_sheet.dart';
 import 'package:nex/src/widgets/title_broadcasts.dart';
 import 'package:nex/src/core/theme.dart';
+import 'package:nex/src/core/tv_guide_time.dart';
 
 class BroadcastApi extends MutableApi {
   bool failBroadcast = true;
   @override
-  Future<List<Map<String, dynamic>>> list(String path) async {
-    if (path.endsWith('/broadcasts')) {
-      if (failBroadcast) throw StateError('Unavailable');
-      return [
-        {
-          'id': 'airing',
-          'title': 'Localized title',
-          'channel': {'id': 'not-favorite', 'name': 'Antena 1'},
-          'startAt': DateTime.now()
-              .subtract(const Duration(minutes: 10))
-              .toIso8601String(),
-          'endAt': DateTime.now()
-              .add(const Duration(hours: 1))
-              .toIso8601String(),
-        },
-      ];
-    }
-    return super.list(path);
+  Future<TitleAirings> titleAirings(String type, int id) async {
+    if (failBroadcast) throw StateError('Unavailable');
+    final server = DateTime.utc(2040, 7, 5, 22, 30);
+    return (
+      serverNow: server,
+      programs: [
+        TvProgram(
+          id: 'airing',
+          title: 'Localized title',
+          channel: 'Antena 1',
+          startsAt: server.subtract(const Duration(minutes: 10)),
+          endsAt: server.add(const Duration(hours: 1)),
+        ),
+      ],
+    );
   }
 }
 
 void main() {
+  testWidgets('reminder preview crosses the repeated hour by elapsed minutes', (
+    tester,
+  ) async {
+    final start = DateTime.utc(2030, 10, 27, 1, 3);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReminderSheet(
+            program: TvProgram(
+              id: 'preview',
+              title: 'Film',
+              channel: 'Antena 1',
+              startsAt: start,
+              endsAt: start.add(const Duration(hours: 2)),
+            ),
+            guideTime: TvGuideTime.forCountry('RO'),
+            currentTime: () => DateTime.utc(2030, 10, 27, 0, 45),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Antena 1 · 27 October, 03:03 EET'), findsOneWidget);
+    expect(find.text('Notify me on 27 October, 03:58 EEST'), findsOneWidget);
+  });
   testWidgets(
     'reminder preview has a distinct light surface and preserves dark styling',
     (tester) async {

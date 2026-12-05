@@ -1,10 +1,11 @@
 import { and, eq, gt, like, desc, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import {normalizeSearch,rankSearch,searchRelevance,titleRelevance} from '../services/search-ranking.js';
+import {providerEditions} from '../services/provider-editions.js';
 import {titleKey} from '../services/recommendation.js';
 import { getConfig } from "../config.js";
 import { contentItemSchema, type ContentItem, type MediaType } from "../domain/types.js";
-import { castCreditSchema, type FilmographyPage, type FilmographyQuery, type PeopleSearchPage, type Person } from "../domain/people.js";
+import { castCreditSchema, filmographyCoStars, type FilmographyPage, type FilmographyQuery, type PeopleSearchPage, type Person } from "../domain/people.js";
 import { fixtureCatalog, fixtureProviders } from "../fixtures/catalog.js";
 import { getDatabase, type NexDatabase } from "../db/client.js";
 import { tmdbCache } from "../db/schema.js";
@@ -312,17 +313,28 @@ export class LiveTmdbRepository implements TmdbRepository {
   }
 
   async filmography(id: number, query: FilmographyQuery): Promise<FilmographyPage | null> {
-    const [actor, coStar] = await Promise.all([
-      this.personDetails(id),
-      query.coStar === undefined ? null : this.personDetails(query.coStar),
-    ]).catch(error => {
-      if (error instanceof TmdbError && error.status === 404) return [null, null] as const;
+    const getPerson = (id: number) => this.personDetails(id).catch(error => {
+      if (error instanceof TmdbError && error.status === 404) return null;
       throw error;
     });
+    const actor = await getPerson(id);
     if (!actor || typeof actor.name !== "string") return null;
-    const shared = coStar ? this.castTitles(coStar) : null;
-    const candidates = [...this.castTitles(actor)].flatMap(([key, title]) => {
-      if ((shared && !shared.has(key)) || (query.mediaType !== "any" && query.mediaType !== title.mediaType)) return [];
+    let coStar: Person | null = null;
+    const titles = this.castTitles(actor);
+    for (const id of filmographyCoStars(query)) {
+      // Another intersection cannot add a title back. Avoid looking up the
+      // remaining credits once the result is known to be empty.
+      if (coStar && titles.size === 0) break;
+      const person = await getPerson(id);
+      if (!person || typeof person.name !== "string") return null;
+      coStar ??= this.person(person);
+      const shared = this.castTitles(person);
+      for (const key of titles.keys()) {
+        if (!shared.has(key)) titles.delete(key);
+      }
+    }
+    const candidates = [...titles].flatMap(([key, title]) => {
+      if (query.mediaType !== "any" && query.mediaType !== title.mediaType) return [];
       const genres = Array.isArray(title.value.genre_ids)
         ? title.value.genre_ids.filter((id: unknown): id is number => typeof id === "number" && Number.isSafeInteger(id))
         : [];
@@ -343,8 +355,14 @@ export class LiveTmdbRepository implements TmdbRepository {
     const compare = (a: {date: string; key: string}, b: {date: string; key: string}) =>
       b.date.localeCompare(a.date) || a.key.localeCompare(b.key);
     const [date, key] = query.after?.split("/") ?? [];
+    const search = normalizeSearch(query.q ?? "");
     const matching = candidates
       .filter(title => (query.genre === undefined || title.genres.includes(query.genre)) &&
+        (!search || [
+          title.value.title ?? title.value.name,
+          title.value.original_title ?? title.value.original_name,
+          ...title.characters,
+        ].some(value => typeof value === "string" && normalizeSearch(value).includes(search))) &&
         (date === undefined || key === undefined || compare(title, {date, key}) > 0))
       .sort(compare);
     const page = matching.slice(0, 20);
@@ -356,7 +374,7 @@ export class LiveTmdbRepository implements TmdbRepository {
     const last = page.at(-1);
     return {
       person: this.person(actor),
-      coStar: coStar ? this.person(coStar) : null,
+      coStar,
       genres: [...genres].map(([id, name]) => ({id, name})).sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id),
       credits,
       next: matching.length > page.length && last ? `${last.date}/${last.key}` : null,
@@ -428,7 +446,8 @@ export class LiveTmdbRepository implements TmdbRepository {
     const first = await requestPage(canLookAhead ? 1 : page);
     const firstItems = await summaries(first.results);
     const exactKeys = new Set(firstItems.filter(item => searchRelevance(query, item) === 1).map(titleKey));
-    const useLookahead = canLookAhead && exactKeys.size !== 1 && (first.total_pages ?? 0) > 1;
+    const editionMatches = providerEditions.filter(edition => normalizeSearch(edition.title) === normalized);
+    const useLookahead = canLookAhead && (exactKeys.size !== 1 || editionMatches.length > 0) && (first.total_pages ?? 0) > 1;
     const second = useLookahead || (canLookAhead && page === 2)
       ? await (page === 2 ? requestPage(2) : requestPage(2).catch(() => undefined))
       : undefined;
@@ -441,7 +460,10 @@ export class LiveTmdbRepository implements TmdbRepository {
     }
 
     const aliases = new Map<string, string[]>();
-    const aliasesFor = (item: ContentItem) => aliases.get(titleKey(item)) ?? [];
+    const aliasesFor = (item: ContentItem) => [
+      ...(aliases.get(titleKey(item)) ?? []),
+      ...editionMatches.filter(edition => edition.key === titleKey(item)).map(edition => edition.title),
+    ];
     if (verifyAliases && (lookahead.length || !primary.some(item => searchRelevance(query, item) === 1))) {
       const needsVerification = (item: ContentItem) => searchRelevance(query, item) < .68;
       const weak = [...found.values()].filter(needsVerification);
@@ -493,7 +515,12 @@ export class LiveTmdbRepository implements TmdbRepository {
       ranked.sort((a, b) => Number(deferred.has(titleKey(a))) - Number(deferred.has(titleKey(b))));
     }
     const start = useLookahead ? (page - 1) * 20 : 0;
-    const selected = ranked.slice(start, start + 20);
+    const selected = ranked.slice(start, start + 20).map(item => {
+      if (normalizeSearch(item.title) === normalized) return item;
+      const matchedTitle = [item.originalTitle, ...aliasesFor(item)]
+        .find(alias => alias && normalizeSearch(alias) === normalized);
+      return matchedTitle ? {...item, matchedTitle} : item;
+    });
     const totalPages = (second ?? first).total_pages ?? 0;
     const searchedThrough = useLookahead && second ? 2 : page;
     const hasMore = totalPages > searchedThrough || (useLookahead && ranked.length > start + 20);
@@ -634,6 +661,7 @@ export class LiveTmdbRepository implements TmdbRepository {
       id, mediaType, title, originalTitle: String(value.original_title ?? value.original_name ?? title), overview: String(value.overview ?? ""),
       releaseDate:releaseDate(value.release_date ?? value.first_air_date),
       year: this.year(value.release_date ?? value.first_air_date), runtimeMinutes: null, rating: Number(value.vote_count)>0&&typeof value.vote_average === "number" ? value.vote_average : null,
+      voteCount: Number(value.vote_count ?? 0),
       popularity: Number(value.popularity ?? 0), posterUrl: this.image(value.poster_path, "w500"), backdropUrl: this.image(value.backdrop_path, "w1280"),
       genres: [], genreIds: Array.isArray(value.genre_ids) ? value.genre_ids.map(Number) : [], moods: [], keywords: [], cast: [], director: null,
       originalLanguage: typeof value.original_language === "string" ? value.original_language : null, availability: [],

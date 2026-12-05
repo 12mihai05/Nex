@@ -279,7 +279,7 @@ void main() {
         image.dispose();
       });
       await capture('browse');
-      await tester.tap(find.text('TV Guide').hitTestable());
+      await tester.tap(find.text('TV').hitTestable());
       await tester.pump();
       for (var attempt = 0; attempt < 45; attempt++) {
         await tester.runAsync(
@@ -307,7 +307,7 @@ void main() {
       final expectedTitles = {
         for (final title in cinemaTitles) title['id']: title,
       };
-      await tester.tap(find.text('Coming to cinemas').hitTestable());
+      await tester.tap(find.text('Cinema').hitTestable());
       await tester.pump();
       final cinemaCards = find.descendant(
         of: find.byType(UpcomingMovies),

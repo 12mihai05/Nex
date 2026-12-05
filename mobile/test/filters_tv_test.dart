@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nex/src/core/theme.dart';
+import 'package:nex/src/core/tv_guide_time.dart';
 import 'package:nex/src/widgets/catalog_filter_sheet.dart';
 import 'package:nex/src/screens/tv_screen.dart';
 import 'package:nex/src/screens/tv_guide_screen.dart' show publishedGuideDays;
@@ -84,6 +85,7 @@ class WindowTvApi extends ChannelApi {
   DateTime? origin;
   @override
   Future<Map<String, dynamic>> object(String path) async {
+    if (path.startsWith('/api/tv/programmes/')) return {};
     if (!path.startsWith('/api/tv/guide')) return super.object(path);
     queries.add(path);
     final supplied = Uri.parse(path).queryParameters['start'];
@@ -201,6 +203,12 @@ void main() {
       );
       expect(Uri.parse(api.queries.first).queryParameters['start'], isNull);
       expect(find.text('Window 0'), findsOneWidget);
+      await tester.tap(find.text('Window 0'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Already on air.'), findsOneWidget);
+      expect(find.text('Remind me'), findsNothing);
+      await tester.tapAt(const Offset(15, 15));
+      await tester.pumpAndSettle();
       int initialWindowReads() =>
           api.queries.where((uri) => !uri.contains('channelIds')).length;
       final initialReads = initialWindowReads();
@@ -227,16 +235,75 @@ void main() {
   test(
     'day choices omit a final partial day and preserve the previous full day',
     () {
-      final monday = DateTime(2026, 10, 19, 12);
-      expect(publishedGuideDays(monday, DateTime(2026, 10, 21, 2)), [
-        DateTime(2026, 10, 19),
-        DateTime(2026, 10, 20),
-      ]);
-      expect(publishedGuideDays(monday, DateTime(2026, 10, 21)), [
-        DateTime(2026, 10, 19),
-        DateTime(2026, 10, 20),
-      ]);
-      expect(publishedGuideDays(monday, null), [DateTime(2026, 10, 19)]);
+      final zone = TvGuideTime.forCountry('RO');
+      final monday = DateTime.utc(2026, 10, 19, 12);
+      for (final end in [
+        DateTime.utc(2026, 10, 20, 23),
+        DateTime.utc(2026, 10, 20, 21),
+      ]) {
+        expect(
+          publishedGuideDays(monday, end, zone).map((day) => day.toUtc()),
+          [DateTime.utc(2026, 10, 18, 21), DateTime.utc(2026, 10, 19, 21)],
+        );
+      }
+      expect(
+        publishedGuideDays(monday, null, zone).single.toUtc(),
+        DateTime.utc(2026, 10, 18, 21),
+      );
+    },
+  );
+  test(
+    'guide midnight follows the country calendar and 23/25-hour DST days',
+    () {
+      final bucharest = TvGuideTime.forCountry('RO');
+      final london = TvGuideTime.forCountry('GB');
+      final duringTravel = DateTime.utc(2026, 1, 1, 23, 45);
+      expect(publishedGuideDays(duringTravel, null, bucharest).single.day, 2);
+      expect(publishedGuideDays(duringTravel, null, london).single.day, 1);
+      for (final (instant, expectedHours) in [
+        (DateTime.utc(2026, 3, 29, 12), 23),
+        (DateTime.utc(2026, 10, 25, 12), 25),
+      ]) {
+        final day = bucharest.at(instant);
+        expect(
+          bucharest
+              .midnight(day, daysLater: 1)
+              .difference(bucharest.midnight(day))
+              .inHours,
+          expectedHours,
+        );
+      }
+      expect(TvGuideTime.forCountry('US').label, 'US Eastern time');
+    },
+  );
+  testWidgets(
+    'guide labels both repeated hours and changes country without changing the server instant',
+    (tester) async {
+      final api = WindowTvApi()..serverNow = DateTime.utc(2026, 10, 25, 0, 5);
+      final container = ProviderContainer(
+        overrides: [nexApiClientProvider.overrideWithValue(api)],
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(appControllerProvider.notifier);
+      await controller.restoreSession();
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: TvScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Bucharest time (EEST)'), findsOneWidget);
+      expect(find.text('03:00 EEST'), findsOneWidget);
+      expect(find.text('03:00 EET'), findsOneWidget);
+      await controller.updateOnboardingCountry('GB');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('London time (BST)'), findsOneWidget);
+      expect(find.text('01:00 BST'), findsOneWidget);
+      expect(find.text('01:00 GMT'), findsOneWidget);
+      expect(Uri.parse(api.queries.last).queryParameters['start'], isNull);
+      expect(find.text('Window 0'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
     },
   );
   testWidgets(
@@ -427,10 +494,7 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: MaterialApp(
-            theme: NexTheme.light,
-            home: const TvScreen(),
-          ),
+          child: MaterialApp(theme: NexTheme.light, home: const TvScreen()),
         ),
       );
       await tester.pumpAndSettle();

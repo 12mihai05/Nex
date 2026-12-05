@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/chat_message.dart';
+import 'assistant_prose.dart';
 import 'nex_notice.dart';
 
 class KnowledgeAnswer extends StatelessWidget {
@@ -9,6 +10,17 @@ class KnowledgeAnswer extends StatelessWidget {
   final KnowledgeChatBlock block;
   @override
   Widget build(BuildContext context) {
+    final style = TextStyle(
+      fontSize: 16,
+      height: 1.5,
+      color: Theme.of(context).colorScheme.onSurface,
+    );
+    if (block.citations.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: AssistantProse(block.text, style: style),
+      );
+    }
     final spans = <InlineSpan>[];
     var position = 0;
     final citations = [...block.citations]
@@ -67,14 +79,7 @@ class KnowledgeAnswer extends StatelessWidget {
         borderRadius: BorderRadius.circular(19),
       ),
       child: SelectionArea(
-        child: Text.rich(
-          TextSpan(children: spans),
-          style: TextStyle(
-            fontSize: 16,
-            height: 1.5,
-            color: Theme.of(context).colorScheme.onSurface,
-          ),
-        ),
+        child: Text.rich(TextSpan(children: spans), style: style),
       ),
     );
   }

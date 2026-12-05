@@ -17,10 +17,11 @@ String? calendarDateLabel(String? value, {bool shortMonth = false}) {
   return (shortMonth ? _shortDate : _date).format(date);
 }
 
-/// Broadcast and notification timestamps are displayed in viewer local time.
+String dateTimeLabel(DateTime dateTime) => _dayTime.format(dateTime);
+String weekdayLabel(DateTime dateTime) => _weekday.format(dateTime);
+String timeLabel(DateTime dateTime) => _time.format(dateTime);
+
 String localDateLabel(DateTime instant) => _date.format(instant.toLocal());
-String localDateTimeLabel(DateTime instant) =>
-    _dayTime.format(instant.toLocal());
-String localWeekdayLabel(DateTime instant) =>
-    _weekday.format(instant.toLocal());
-String localTimeLabel(DateTime instant) => _time.format(instant.toLocal());
+String localDateTimeLabel(DateTime instant) => dateTimeLabel(instant.toLocal());
+String localWeekdayLabel(DateTime instant) => weekdayLabel(instant.toLocal());
+String localTimeLabel(DateTime instant) => timeLabel(instant.toLocal());

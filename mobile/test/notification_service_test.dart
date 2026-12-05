@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nex/src/core/tv_guide_time.dart';
 import 'package:nex/src/services/notification_service.dart';
 
 void main() {
@@ -41,7 +42,7 @@ void main() {
     'schedules the UTC instant minus the selected offset, with one stable ID',
     () async {
       final service = NotificationService();
-      final start = DateTime.now().toUtc().add(const Duration(hours: 2));
+      final start = DateTime.utc(2040, 1, 1, 23, 30);
       final id = NotificationService.idFor('programme-1');
       await service.schedule(
         id: id,
@@ -49,12 +50,14 @@ void main() {
         channelName: 'Antena 1',
         startsAt: start,
         offsetMinutes: 10,
+        guideTime: TvGuideTime.forCountry('RO'),
       );
       final args =
           calls.firstWhere((c) => c.method == 'zonedSchedule').arguments as Map;
       expect(args['id'], id);
       expect(args['title'], 'Test programme');
       expect(args['body'], contains('Antena 1'));
+      expect(args['body'], contains('01:30 EET'));
       expect(args['body'], contains('In 10 min'));
       expect(
         DateTime.parse('${args['scheduledDateTime']}Z')

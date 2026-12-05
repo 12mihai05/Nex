@@ -24,9 +24,21 @@ ContentItem title(int id, {String mediaType = 'movie', int? runtime = 100}) =>
     });
 
 class LibraryApi extends OfflineCatalogApi {
+  LibraryApi({this.scanServices});
+
+  final FutureOr<Map<String, dynamic>> Function(int offset)? scanServices;
   final requests = <Map<String, String>>[];
   int titleLookups = 0;
   Completer<Map<String, dynamic>>? slowSearch;
+
+  @override
+  Future<Map<String, dynamic>> settings() async => {
+    ...await super.settings(),
+    'services': [
+      {'providerId': 8, 'providerName': 'Netflix'},
+    ],
+  };
+
   @override
   Future<List<Map<String, dynamic>>> list(String path) async {
     if (path == '/api/me/history' || path == '/api/me/watchlist') {
@@ -64,6 +76,7 @@ class LibraryApi extends OfflineCatalogApi {
     requests.add(parameters);
     if (parameters['q'] == 'previous') return slowSearch!.future;
     final offset = int.tryParse(parameters['cursor'] ?? '') ?? 0;
+    if (parameters['providers'] == '8') return scanServices!(offset);
     final limit = int.parse(parameters['limit']!);
     final minimum = int.tryParse(parameters['min'] ?? '');
     final query = parameters['q'] ?? '';
@@ -93,6 +106,45 @@ class LibraryApi extends OfflineCatalogApi {
       'nextCursor': '${offset + page.length}',
     };
   }
+}
+
+Map<String, dynamic> scanBatch({int? next, Iterable<int> ids = const []}) => {
+  'items': [
+    for (final id in ids)
+      {'id': id, 'title': 'Service title $id', 'mediaType': 'movie'},
+  ],
+  'total': 96,
+  'hasMore': next != null,
+  'nextCursor': next?.toString(),
+};
+
+Future<void> showLibrary(
+  WidgetTester tester,
+  LibraryApi api, {
+  required bool watched,
+}) async {
+  final container = ProviderContainer(
+    overrides: [nexApiClientProvider.overrideWithValue(api)],
+  );
+  addTearDown(container.dispose);
+  await container.read(appControllerProvider.notifier).restoreSession();
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(home: LibraryScreen(watched: watched)),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> applyServiceFilter(WidgetTester tester) async {
+  await tester.tap(find.text('Filters'));
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(find.text('On my streaming services'));
+  await tester.tap(find.text('On my streaming services'));
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(find.text('Show titles'));
+  await tester.tap(find.text('Show titles'));
 }
 
 void main() {
@@ -218,6 +270,60 @@ void main() {
   );
   for (final watched in [false, true]) {
     testWidgets(
+      '${watched ? 'Seen' : 'Want'} automatically scans sparse service matches and pauses when the grid is filled',
+      (tester) async {
+        final nextBatch = Completer<Map<String, dynamic>>();
+        final api = LibraryApi(
+          scanServices: (offset) => switch (offset) {
+            5 => scanBatch(next: 6, ids: [1]),
+            6 => nextBatch.future,
+            7 => scanBatch(ids: [22]),
+            _ => scanBatch(next: offset + 1),
+          },
+        );
+        await showLibrary(tester, api, watched: watched);
+        await applyServiceFilter(tester);
+        await tester.pump(const Duration(milliseconds: 400));
+        for (var frame = 0; frame < 10; frame++) {
+          await tester.pump();
+        }
+        final requests = api.requests.where((r) => r['providers'] == '8');
+        expect(requests.map((r) => r['cursor']), [
+          null,
+          '1',
+          '2',
+          '3',
+          '4',
+          '5',
+          '6',
+        ]);
+        expect(requests.map((r) => r['shelf']).toSet(), {
+          watched ? 'seen' : 'watchlist',
+        });
+        expect(find.text('Service title 1'), findsOneWidget);
+        expect(
+          find.byType(CircularProgressIndicator, skipOffstage: false),
+          findsOneWidget,
+        );
+        expect(find.text('Continue checking saved titles'), findsNothing);
+        expect(find.text('No matching titles in your library.'), findsNothing);
+        nextBatch.complete(
+          scanBatch(next: 7, ids: List.generate(20, (i) => i + 2)),
+        );
+        await tester.pumpAndSettle();
+        expect(requests.length, 7);
+        await tester.scrollUntilVisible(
+          find.widgetWithText(ContentCard, 'Service title 22'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(requests.last['cursor'], '7');
+        expect(requests.length, 8);
+      },
+    );
+
+    testWidgets(
       '${watched ? 'Seen' : 'Want to see'} fills a matching page past an empty scan and preserves flags',
       (tester) async {
         final api = LibraryApi();
@@ -281,4 +387,105 @@ void main() {
       },
     );
   }
+
+  testWidgets('service scans show no matches only after reaching the end', (
+    tester,
+  ) async {
+    final api = LibraryApi(
+      scanServices: (offset) => scanBatch(next: offset < 9 ? offset + 1 : null),
+    );
+    await showLibrary(tester, api, watched: false);
+    await applyServiceFilter(tester);
+    await tester.pumpAndSettle();
+    expect(api.requests.where((r) => r['providers'] == '8').length, 10);
+    expect(find.text('No matching titles in your library.'), findsOneWidget);
+    expect(find.text('Clear filters'), findsOneWidget);
+    expect(find.text('Try again'), findsNothing);
+  });
+
+  testWidgets(
+    'service scans pause on an error and retry from the same cursor',
+    (tester) async {
+      var failedOnce = false;
+      final api = LibraryApi(
+        scanServices: (offset) {
+          if (offset == 4 && !failedOnce) {
+            failedOnce = true;
+            throw StateError('Temporary error');
+          }
+          return switch (offset) {
+            3 => scanBatch(next: 4, ids: [1]),
+            5 => scanBatch(ids: [2]),
+            _ => scanBatch(next: offset + 1),
+          };
+        },
+      );
+      await showLibrary(tester, api, watched: true);
+      await applyServiceFilter(tester);
+      await tester.pumpAndSettle();
+      expect(api.requests.last['cursor'], '4');
+      expect(find.text('Service title 1'), findsOneWidget);
+      expect(
+        find.text('Could not load your library.', skipOffstage: false),
+        findsOneWidget,
+      );
+      final retry = find.text('Try again', skipOffstage: false);
+      await tester.ensureVisible(retry);
+      await tester.pumpAndSettle();
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(api.requests.map((r) => r['cursor']).toList().reversed.take(3), [
+        '5',
+        '4',
+        '4',
+      ]);
+      expect(find.text('Service title 1'), findsOneWidget);
+      expect(find.text('Service title 2'), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
+    },
+  );
+
+  testWidgets('a repeated service cursor stops automatic scanning', (
+    tester,
+  ) async {
+    final api = LibraryApi(
+      scanServices: (offset) => scanBatch(next: offset == 1 ? 2 : 1),
+    );
+    await showLibrary(tester, api, watched: false);
+    await applyServiceFilter(tester);
+    await tester.pumpAndSettle();
+    expect(
+      api.requests.where((r) => r['providers'] == '8').map((r) => r['cursor']),
+      [null, '1', '2'],
+    );
+    expect(find.text('Try again'), findsOneWidget);
+  });
+
+  testWidgets(
+    'a stale service scan cannot show results or resume after clearing the filter',
+    (tester) async {
+      final delayed = Completer<Map<String, dynamic>>();
+      final api = LibraryApi(
+        scanServices: (offset) =>
+            offset == 4 ? delayed.future : scanBatch(next: offset + 1),
+      );
+      await showLibrary(tester, api, watched: false);
+      await applyServiceFilter(tester);
+      await tester.pump(const Duration(milliseconds: 400));
+      for (var frame = 0; frame < 8; frame++) {
+        await tester.pump();
+      }
+      expect(api.requests.last['cursor'], '4');
+      await tester.tap(find.byTooltip('Delete'));
+      await tester.pumpAndSettle();
+      expect(api.requests.last['providers'], isNull);
+      expect(find.text('Saved title 1'), findsOneWidget);
+      final count = api.requests.length;
+      delayed.complete(scanBatch(next: 5, ids: [1]));
+      await tester.pumpAndSettle();
+      expect(api.requests.length, count);
+      expect(find.text('Service title 1'), findsNothing);
+      expect(find.text('Saved title 1'), findsOneWidget);
+    },
+  );
 }

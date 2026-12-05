@@ -17,7 +17,7 @@ const movie = (id: number, title: string) => ({ id, title, media_type: "movie" }
 const catalog = () => new LiveTmdbRepository("synthetic-test-token", drizzle(client, { schema }));
 const options = { region: "RO", summaryOnly: true };
 
-it("promotes a verified page-two alias behind exact titles and paginates without dropping or duplicating results", async () => {
+it("makes a well-known verified alternate edition visible among namesakes without dropping other results", async () => {
   const first = [
     movie(1, "Line of Fire"), movie(2, "Line of Fire"),
     { id: 1, name: "Line of Fire", media_type: "tv" },
@@ -26,7 +26,7 @@ it("promotes a verified page-two alias behind exact titles and paginates without
   ];
   const second = [
     ...Array.from({ length: 5 }, (_, index) => movie(50 + index, `A Line of Fire: Part ${index}`)),
-    movie(395991, "Only the Brave"), movie(1000, "Other provider match"), first[0],
+    {...movie(395991, "Only the Brave"), vote_count: 1800}, movie(1000, "Other provider match"), first[0],
   ];
   const calls = vi.fn(async (url: URL) => {
     if (url.pathname.endsWith("/search/multi")) {
@@ -49,8 +49,10 @@ it("promotes a verified page-two alias behind exact titles and paginates without
   expect(hasMore).toBe(true);
   expect(hasThirdPage).toBe(false);
   expect(pageOne.slice(0, 5).map(({ mediaType, id }) => [mediaType, id])).toEqual([
-    ["movie", 1], ["movie", 2], ["series", 1], ["movie", 395991], ["movie", 9386],
+    ["movie", 395991], ["movie", 1], ["movie", 2], ["series", 1], ["movie", 9386],
   ]);
+  expect(pageOne[0]?.matchedTitle).toBe("Line of Fire");
+  expect(pageOne[1]?.matchedTitle).toBeUndefined();
   expect(pageOne).toHaveLength(20);
   expect(pageTwo).toHaveLength(7);
   expect(new Set([...pageOne, ...pageTwo].map(i => `${i.mediaType}:${i.id}`)).size).toBe(27);

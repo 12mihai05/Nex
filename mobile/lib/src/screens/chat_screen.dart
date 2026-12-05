@@ -9,6 +9,7 @@ import '../models/chat_message.dart';
 import '../models/tv_program.dart';
 import '../state/app_controller.dart';
 import '../core/date_labels.dart';
+import '../core/tv_guide_time.dart';
 import '../widgets/content_card.dart';
 import '../widgets/top_bar.dart';
 import '../widgets/nex_notice.dart';
@@ -96,15 +97,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       return;
     }
     if (prompt == null) input.clear();
+    final firstMessage = ref.read(appControllerProvider).chatMessages.isEmpty;
     await ref.read(appControllerProvider.notifier).sendChat(text);
-    await Future<void>.delayed(const Duration(milliseconds: 80));
-    if (mounted && scroll.hasClients) {
-      scroll.animateTo(
-        scroll.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOut,
-      );
-    }
+    // The first exchange already starts at the top. Scrolling to a long reply
+    // here pulls the user's prompt away just as the reply becomes readable.
+    if (!mounted || firstMessage) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !scroll.hasClients) return;
+      final end = scroll.position.maxScrollExtent;
+      if (MediaQuery.disableAnimationsOf(context)) {
+        scroll.jumpTo(end);
+      } else {
+        scroll.animateTo(
+          end,
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOut,
+        );
+      }
+    });
   }
 
   Future<void> clearChat() async {
@@ -541,50 +551,58 @@ class _ChatTvCard extends StatelessWidget {
   const _ChatTvCard({required this.program});
   final TvProgram program;
   @override
-  Widget build(BuildContext context) => Container(
-    width: 230,
-    padding: const EdgeInsets.all(15),
-    decoration: BoxDecoration(
-      color: Theme.of(context).cardTheme.color,
-      borderRadius: BorderRadius.circular(18),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(
-              program.isLive ? Icons.sensors : Icons.schedule,
-              size: 17,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Text(
-                program.isLive ? 'LIVE · ${program.channel}' : program.channel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.labelLarge,
+  Widget build(BuildContext context) {
+    final country = program.country;
+    final zone = country == null ? null : TvGuideTime.forCountry(country);
+    final start =
+        zone?.time(program.startsAt) ?? localTimeLabel(program.startsAt);
+    final end =
+        zone?.time(program.endsAt, withZone: true) ??
+        localTimeLabel(program.endsAt);
+    return Container(
+      width: 230,
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardTheme.color,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                program.isLive ? Icons.sensors : Icons.schedule,
+                size: 17,
+                color: Theme.of(context).colorScheme.primary,
               ),
-            ),
-          ],
-        ),
-        const Spacer(),
-        Text(
-          program.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
-        const SizedBox(height: 5),
-        Text(
-          [
-            '${localTimeLabel(program.startsAt)} – ${localTimeLabel(program.endsAt)}',
-            ?program.durationLabel,
-          ].join(' · '),
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-      ],
-    ),
-  );
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  program.isLive
+                      ? 'LIVE · ${program.channel}'
+                      : program.channel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+              ),
+            ],
+          ),
+          const Spacer(),
+          Text(
+            program.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 5),
+          Text(
+            ['$start – $end', ?program.durationLabel].join(' · '),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
 }

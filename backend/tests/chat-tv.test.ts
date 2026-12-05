@@ -1,7 +1,12 @@
-import {expect,it} from 'vitest';
+import {expect,it,vi} from 'vitest';
 import {requestedTvScope,tvFollowup} from '../src/services/chat-tv.js';
 import {chatCapabilityReply} from '../src/services/chat-help.js';
 import {isPersistentPreference} from '../src/services/intent.js';
+import {ChatTvGuide} from '../src/services/chat-tv-guide.js';
+import type {AiService} from '../src/services/ai.js';
+import type {EpgService} from '../src/services/epg/service.js';
+import type {UserRepository} from '../src/repositories/user-repository.js';
+import type {TmdbRepository} from '../src/repositories/tmdb-repository.js';
 const channels=[{id:'pro',name:'Pro TV'},{id:'prohd',name:'Pro TV HD'},{id:'int',name:'Pro TV International'},{id:'antena',name:'Antena 1'}];
 const now=new Date('2026-09-29T09:00:00Z');
 it('recognizes bounded follow-ups without swallowing unrelated movie titles or actions',()=>{
@@ -16,6 +21,34 @@ it('resolves ProTV at 8pm to only that channel and the exact Romania instant',()
 it('resolves spaced names, Romanian wording, tomorrow and winter timezone',()=>{
  expect(requestedTvScope('Ce este maine la 20:00 pe Pro TV?',channels,'Europe/Bucharest',now)).toMatchObject({channelIds:['pro','prohd'],start:new Date('2026-09-30T17:00:00Z')});
  expect(requestedTvScope('What is on Antena 1 on 2026-12-01 at 8pm?',channels,'Europe/Bucharest',now)).toMatchObject({channelIds:['antena'],start:new Date('2026-12-01T18:00:00Z')});
+});
+it('uses the selected guide calendar even when the profile clock is in another zone',async()=>{
+ vi.useFakeTimers({toFake:['Date']});
+ vi.setSystemTime(new Date('2026-10-24T23:15:00Z'));
+ try {
+  const users={
+   getRecommendationState:async()=>({country:'RO',timezone:'America/Los_Angeles'}),
+   getSessionContext:async()=>({}),
+   recentConversationMessages:async()=>[],
+   setSessionContext:vi.fn(),
+  } as unknown as UserRepository;
+  const listWindow=vi.fn().mockResolvedValue([{
+   id:'show',title:'Late film',channel:channels[0],
+   startAt:new Date('2026-10-24T23:30:00Z'),endAt:new Date('2026-10-25T01:00:00Z'),
+  }]);
+  const epg={chatChannels:async()=>channels,listWindow} as unknown as EpgService;
+  const guide=new ChatTvGuide(users,{} as TmdbRepository,{} as AiService,epg);
+  const blocks=await guide.handle('viewer','session','What is on Pro TV at 02:30?',false,{
+   mode:'schedule',pagination:'first_page',country:null,channelIds:['pro'],window:'live',
+   date:'2026-10-25',time:'02:30',anchorId:null,title:null,year:null,goal:'',clarification:null,
+  });
+  expect(listWindow).toHaveBeenCalledWith(
+   new Date('2026-10-24T23:30:00Z'),new Date('2026-10-24T23:30:00.001Z'),'RO','viewer',{channelId:'pro',limit:5000},
+  );
+  expect(blocks[1]).toMatchObject({type:'tv_carousel',items:[{id:'show',country:'RO'}]});
+ } finally {
+  vi.useRealTimers();
+ }
 });
 it('does not silently guess an unknown channel, ambiguous clock or invalid date',()=>{
  for(const message of ['What is today at 8pm on MissingTV?','What is on ProTV at 8?','What is on ProTV at 25:00?','What is on ProTV on 2026-02-31?','What is on ProTV at eight tonight?','What is on ProTV on Friday at 8pm?']) expect(requestedTvScope(message,channels,'Europe/Bucharest',now)).toHaveProperty('error');

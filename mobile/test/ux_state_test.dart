@@ -66,10 +66,12 @@ void main() {
         'id': 395991,
         'mediaType': 'movie',
         'title': 'Only the Brave',
+        'matchedTitle': 'Line of Fire',
       }),
     ]);
     await tester.pumpAndSettle();
     expect(find.text('Only the Brave'), findsOneWidget);
+    expect(find.text('Also called Line of Fire'), findsOneWidget);
     expect(find.text('Load more'), findsNothing);
   });
 

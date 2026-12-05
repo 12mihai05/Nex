@@ -11,7 +11,7 @@ import { z, ZodError } from "zod";
 import { auth, type AuthSession } from "./auth.js";
 import { getConfig } from "./config.js";
 import { createTmdbRepository } from "./repositories/tmdb-repository.js";
-import { filmographyQuerySchema, personId } from "./domain/people.js";
+import { filmographyCoStars, filmographyQuerySchema, personId } from "./domain/people.js";
 import { UserRepository } from "./repositories/user-repository.js";
 import { AiService } from "./services/ai.js";
 import {TasteSummary} from './services/taste-summary.js';
@@ -20,6 +20,7 @@ import { EpgService } from "./services/epg/service.js";
 import {EpgDemand} from './services/epg/demand.js';
 import {prepareCountry} from './services/epg/prepare.js';
 import { detectSearchIntent } from "./services/intent.js";
+import { providerEditions } from "./services/provider-editions.js";
 import { rankCandidates } from "./services/recommendation.js";
 import { generateCandidates } from "./services/candidates.js";
 import { discoverHome, discoveryShelves } from "./services/discovery.js";
@@ -195,7 +196,7 @@ app.get("/api/people/search", async c => {
 app.get("/api/people/:id/filmography", async c => {
   const id = personId.parse(c.req.param("id"));
   const query = filmographyQuerySchema.parse(c.req.query());
-  if (query.coStar === id) throw new HTTPException(400, {message: "Choose a different co-star."});
+  if (filmographyCoStars(query).includes(id)) throw new HTTPException(400, {message: "Choose a different co-star."});
   const result = await catalog.filmography?.(id, query);
   if (!result) throw new HTTPException(404, {message: "Person not found."});
   return c.json({data: result});
@@ -210,7 +211,9 @@ app.get("/api/title/:mediaType/:tmdbId", async (c) => {
   const state = await users.getRecommendationState(c.get("authSession").user.id);
   const item = await catalog.getTitle(params.mediaType, params.tmdbId, state.country, state.ownedProviderIds);
   if (!item) throw new HTTPException(404, { message: "Title not found." });
-  return c.json({ data: item });
+  const providerEdition = providerEditions.find(edition =>
+    edition.key === `${item.mediaType}:${item.id}` && edition.region === state.country);
+  return c.json({ data: {...item, providerEdition} });
 });
 
 app.get("/api/title/:mediaType/:tmdbId/extras", async c=>{
@@ -228,7 +231,8 @@ app.get("/api/title/:mediaType/:tmdbId/broadcasts", async c=>{
   const item=await catalog.getTitle(params.mediaType,params.tmdbId,profile.country);
   if(!item)throw new HTTPException(404,{message:"Title not found."});
   c.header("Cache-Control","private, no-store");
-  return c.json({data:await epg.broadcastsForTitle(item,profile.country)});
+  const now = new Date();
+  return c.json({data:await epg.broadcastsForTitle(item,profile.country,now), meta:{serverNow:now.toISOString()}});
 });
 
 app.on(['GET','POST'],"/api/discovery", async c => {

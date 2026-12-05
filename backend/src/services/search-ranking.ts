@@ -24,7 +24,14 @@ export function searchRelevance(query: string, item: ContentItem, aliases: reado
 export function rankSearch(
  query: string, items: ContentItem[], aliasesFor: (item: ContentItem) => readonly string[] = () => [],
 ): ContentItem[] {
- // Stable sorting preserves provider order when scores tie.
+ // A verified alternate name can identify the intended film just as well as
+ // its display name. Resolve literal-name collisions by audience evidence.
  return items.map(item => ({ item, score: searchRelevance(query, item, aliasesFor(item)) }))
-  .sort((a, b) => b.score - a.score).map(row => row.item);
+  .sort((a, b) => {
+    if (a.score >= .97 && b.score >= .97) {
+      const votes = (b.item.voteCount ?? 0) - (a.item.voteCount ?? 0);
+      if (votes) return votes;
+    }
+    return b.score - a.score;
+  }).map(row => row.item);
 }

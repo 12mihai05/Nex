@@ -105,6 +105,31 @@ class MixedChatApi extends ChatActionsApi {
   };
 }
 
+class LongReplyChatApi extends ChatActionsApi {
+  final ready = Completer<void>();
+
+  @override
+  Future<Map<String, dynamic>> chat(
+    String message, {
+    String? sessionId,
+    void Function(String)? onProgress,
+  }) async {
+    await ready.future;
+    return {
+      'sessionId': 'long-reply',
+      'blocks': [
+        {
+          'type': 'text',
+          'content': List.filled(
+            30,
+            'This is a paragraph from the reply.',
+          ).join('\n\n'),
+        },
+      ],
+    };
+  }
+}
+
 class TasteChatApi extends ChatActionsApi {
   bool learned = false;
   int tasteReads = 0;
@@ -355,6 +380,34 @@ void main() {
     await controller.sendChat('New conversation');
     expect(api.sessions.last, isNull);
   });
+  testWidgets('the first prompt stays in place when a long reply arrives', (
+    tester,
+  ) async {
+    final api = LongReplyChatApi();
+    final container = ProviderContainer(
+      overrides: [nexApiClientProvider.overrideWithValue(api)],
+    );
+    addTearDown(container.dispose);
+    await container.read(appControllerProvider.notifier).restoreSession();
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: ChatScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    const text = 'Tell me more about Arrival.';
+    await tester.enterText(find.byType(TextField), text);
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    final prompt = find.widgetWithText(SelectableText, text);
+    final position = tester.getTopLeft(prompt);
+    api.ready.complete();
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(prompt), position);
+    expect(find.textContaining('This is a paragraph'), findsOneWidget);
+  });
+
   testWidgets('clear chat requires confirmation and returns to empty state', (
     tester,
   ) async {

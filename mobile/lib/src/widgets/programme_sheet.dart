@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../core/date_labels.dart';
+import '../core/tv_guide_time.dart';
 import '../models/tv_program.dart';
 import '../state/app_controller.dart';
 import 'reminder_sheet.dart';
@@ -13,10 +13,12 @@ class ProgrammeSheet extends ConsumerStatefulWidget {
     required this.program,
     this.saved = false,
     this.currentTime,
+    this.guideTime,
   });
   final TvProgram program;
   final bool saved;
   final DateTime Function()? currentTime;
+  final TvGuideTime? guideTime;
   @override
   ConsumerState<ProgrammeSheet> createState() => _ProgrammeSheetState();
 }
@@ -43,6 +45,10 @@ class _ProgrammeSheetState extends ConsumerState<ProgrammeSheet> {
   @override
   Widget build(BuildContext context) {
     final p = widget.program;
+    final now = widget.currentTime?.call() ?? DateTime.now();
+    final zone =
+        widget.guideTime ??
+        TvGuideTime.forCountry(ref.watch(appControllerProvider).country);
     return PopScope<int>(
       canPop: !reminder,
       onPopInvokedWithResult: (didPop, _) {
@@ -57,6 +63,7 @@ class _ProgrammeSheetState extends ConsumerState<ProgrammeSheet> {
                 program: p,
                 saved: widget.saved,
                 currentTime: widget.currentTime,
+                guideTime: zone,
                 onBack: () => setState(() => reminder = false),
               )
             : SafeArea(
@@ -77,7 +84,7 @@ class _ProgrammeSheetState extends ConsumerState<ProgrammeSheet> {
                             Text(
                               [
                                 p.channel,
-                                '${localDateTimeLabel(p.startsAt)} – ${localTimeLabel(p.endsAt)}',
+                                '${zone.dateTime(p.startsAt)} – ${zone.time(p.endsAt, withZone: true)}',
                                 ?p.durationLabel,
                               ].join(' · '),
                             ),
@@ -172,11 +179,7 @@ class _ProgrammeSheetState extends ConsumerState<ProgrammeSheet> {
                       padding: const EdgeInsets.fromLTRB(24, 12, 24, 20),
                       child: SizedBox(
                         width: double.infinity,
-                        child:
-                            p.startsAt.isAfter(
-                                  widget.currentTime?.call() ?? DateTime.now(),
-                                ) ||
-                                widget.saved
+                        child: p.startsAt.isAfter(now) || widget.saved
                             ? FilledButton.icon(
                                 onPressed: () =>
                                     setState(() => reminder = true),
@@ -186,7 +189,7 @@ class _ProgrammeSheetState extends ConsumerState<ProgrammeSheet> {
                                 ),
                               )
                             : Text(
-                                p.isLive
+                                p.isLiveAt(now)
                                     ? 'Already on air. Choose an upcoming programme to set a reminder.'
                                     : 'This programme has ended. Choose an upcoming showing to set a reminder.',
                                 textAlign: TextAlign.center,

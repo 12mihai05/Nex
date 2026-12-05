@@ -8,7 +8,7 @@ import '../widgets/nex_search_field.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../core/date_labels.dart';
+import '../core/tv_guide_time.dart';
 import '../data/api_client.dart';
 import '../data/demo_data.dart';
 import '../models/tv_program.dart';
@@ -19,18 +19,20 @@ import '../widgets/nex_notice.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/top_bar.dart';
 
-List<DateTime> publishedGuideDays(DateTime now, DateTime? coverageEnd) {
-  final today = DateTime(now.year, now.month, now.day);
+List<DateTime> publishedGuideDays(
+  DateTime now,
+  DateTime? coverageEnd,
+  TvGuideTime guideTime,
+) {
+  final today = guideTime.at(now);
   return [
     for (var i = 0; i < 14; i++)
       if (i == 0 ||
           (coverageEnd != null &&
-              !DateTime(
-                today.year,
-                today.month,
-                today.day + i + 1,
-              ).isAfter(coverageEnd)))
-        DateTime(today.year, today.month, today.day + i),
+              !guideTime
+                  .midnight(today, daysLater: i + 1)
+                  .isAfter(coverageEnd)))
+        guideTime.midnight(today, daysLater: i),
   ];
 }
 
@@ -67,7 +69,7 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
   // Freeze ordering until the next deliberate reload, not the displayed stars.
   final orderOverrides = <String, bool>{};
   List<Map<String, dynamic>> channels = [];
-  DateTime start = _currentStart();
+  DateTime start = _halfHour(DateTime.now().toUtc());
   DateTime? coverageEnd;
   bool syncStale = false;
   String query = '', scope = '';
@@ -79,14 +81,16 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
   Timer? debounce, clock, preparationPoll;
   String preparation = 'ready';
   Duration? preparationStarted;
+  TvGuideTime get guideTime =>
+      TvGuideTime.forCountry(ref.read(appControllerProvider).country);
+
   DateTime get now {
     final server = serverClock;
     return server == null
-        ? DateTime.now()
-        : server.utc.add(elapsed.elapsed - server.at).toLocal();
+        ? DateTime.now().toUtc()
+        : server.utc.add(elapsed.elapsed - server.at);
   }
 
-  static DateTime _currentStart() => _halfHour(DateTime.now());
   static DateTime _halfHour(DateTime time) => time.subtract(
     Duration(
       minutes: time.minute % 30,
@@ -189,7 +193,8 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
     if (!widget.active || (next && loading)) return;
     final ticket = ++generation, state = ref.read(appControllerProvider);
     final nextScope = _scopeFor(state);
-    if (scope != nextScope) {
+    final scopeChanged = scope != nextScope;
+    if (scopeChanged) {
       scope = nextScope;
       cache.clear();
       preparationPoll?.cancel();
@@ -202,8 +207,10 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
       query = '';
       search.clear();
     }
-    final useServerStart = !state.demoMode && !next && serverClock == null;
-    if (jumpNow) {
+    if (state.demoMode) serverClock = null;
+    final useServerStart =
+        !state.demoMode && !next && (serverClock == null || scopeChanged);
+    if (jumpNow || scopeChanged) {
       start = _halfHour(now);
       if (horizontal.hasClients) horizontal.jumpTo(0);
     }
@@ -283,7 +290,7 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
           final returnedStart = DateTime.tryParse(
             data['start'] as String? ?? '',
           );
-          start = returnedStart?.toLocal() ?? _halfHour(now);
+          start = returnedStart?.toUtc() ?? _halfHour(now);
           visibleKey = currentViewKey();
         }
       }
@@ -316,7 +323,7 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
       }
       if (data.containsKey('coverageEnd')) {
         coverageEnd = DateTime.tryParse(data['coverageEnd'] as String? ?? '')
-            ?.toLocal();
+            ?.toUtc();
         syncStale = (data['coverage'] as Map?)?['syncStale'] == true;
       }
       // Never mutate the cached initial window while merging/evicting later ones.
@@ -476,10 +483,11 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
   Widget dayStrip() => ValueListenableBuilder<double>(
     valueListenable: offset,
     builder: (context, x, _) {
-      final current = start
-          .add(Duration(minutes: (x / pixelsPerMinute).floor()))
-          .toLocal();
-      final days = publishedGuideDays(now, coverageEnd);
+      final zone = guideTime;
+      final current = zone.at(
+        start.add(Duration(minutes: (x / pixelsPerMinute).floor())),
+      );
+      final days = publishedGuideDays(now, coverageEnd, zone);
       return SizedBox(
         height: 48,
         child: ListView.separated(
@@ -494,7 +502,7 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
                     ? 'Today'
                     : i == 1
                     ? 'Tomorrow'
-                    : localWeekdayLabel(d),
+                    : zone.weekday(d),
               ),
               selected: DateUtils.isSameDay(d, current),
               onSelected: (_) {
@@ -516,8 +524,9 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
   );
 
   int get timelineSteps {
-    final day = publishedGuideDays(now, coverageEnd).last;
-    final boundary = DateTime(day.year, day.month, day.day + 1);
+    final zone = guideTime;
+    final day = publishedGuideDays(now, coverageEnd, zone).last;
+    final boundary = zone.midnight(day, daysLater: 1);
     return (boundary.difference(start).inMinutes / 30).ceil().clamp(1, 14 * 50);
   }
 
@@ -530,8 +539,12 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (_) =>
-          ProgrammeSheet(program: p, saved: saved, currentTime: () => now),
+      builder: (_) => ProgrammeSheet(
+        program: p,
+        saved: saved,
+        currentTime: () => now,
+        guideTime: guideTime,
+      ),
     );
     if (minutes == null || !mounted) return;
     try {
@@ -560,6 +573,7 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
   }
 
   Widget timeline(Map<String, dynamic> c, double x, double width) {
+    final zone = guideTime;
     final programs =
         (c['demoPrograms'] as List<TvProgram>?) ??
         (c['programs'] as List? ?? [])
@@ -569,8 +583,7 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
     final current = now;
     final nowPosition =
         current.difference(start).inSeconds / 60 * pixelsPerMinute - x;
-    bool live(TvProgram program) =>
-        !program.startsAt.isAfter(current) && program.endsAt.isAfter(current);
+    bool live(TvProgram program) => program.isLiveAt(current);
     return ClipRect(
       child: Stack(
         children: [
@@ -665,7 +678,7 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
                           ),
                           const Spacer(),
                           Text(
-                            '${localTimeLabel(p.startsAt)} – ${localTimeLabel(p.endsAt)}',
+                            '${zone.time(p.startsAt)} – ${zone.time(p.endsAt)}',
                             maxLines: 1,
                             overflow: TextOverflow.clip,
                             style: Theme.of(context).textTheme.labelSmall
@@ -699,6 +712,7 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
   Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider),
         overrides = ref.watch(channelOverridesProvider);
+    final zone = TvGuideTime.forCountry(state.country);
     final currentScope = _scopeFor(state);
     if (widget.active && scope.isNotEmpty && scope != currentScope) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -779,11 +793,11 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
                 child: ValueListenableBuilder<double>(
                   valueListenable: offset,
                   builder: (_, x, _) {
-                    final time = start
-                        .add(Duration(minutes: (x / pixelsPerMinute).floor()))
-                        .toLocal();
+                    final time = start.add(
+                      Duration(minutes: (x / pixelsPerMinute).floor()),
+                    );
                     return Text(
-                      '${localWeekdayLabel(time)} · ${time.timeZoneName}',
+                      '${zone.weekday(time)} · ${zone.label} (${zone.at(time).timeZoneName})',
                       style: Theme.of(context).textTheme.labelSmall,
                     );
                   },
@@ -798,7 +812,7 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
                 child: Text(
                   syncStale
                       ? 'The guide is waiting for an update. Some listings may be missing.'
-                      : 'Listings through ${localDateTimeLabel(coverageEnd!)}. Coverage varies by channel.',
+                      : 'Listings through ${zone.dateTime(coverageEnd!)}. Coverage varies by channel.',
                   style: Theme.of(context).textTheme.labelSmall,
                 ),
               ),
@@ -829,7 +843,10 @@ class _TvGuideScreenState extends ConsumerState<TvGuideScreen> {
                       itemBuilder: (_, i) => SizedBox(
                         width: 90,
                         child: Text(
-                          localTimeLabel(start.add(Duration(minutes: i * 30))),
+                          zone.time(
+                            start.add(Duration(minutes: i * 30)),
+                            withZone: true,
+                          ),
                         ),
                       ),
                     ),

@@ -304,7 +304,7 @@ export class UserRepository {
         if(!current||!current.active||current.country!==plan.country||current.startAt.toISOString()!==expected.startAt||current.title!==expected.title||current.channelName!==expected.channelName)throw new Error('EPG_CHANGED');
         const r=await repo.createReminder(userId,expected.id,expected.offsetMinutes);
         blocks.push({type:'confirmation',content:`Reminder saved for ${r.title} on ${r.channelName}; your device must confirm notification scheduling.`,
-          action:{type:'setReminder',id:r.id,epgProgramId:r.epgProgramId,title:r.title,channelName:r.channelName,startsAt:r.startsAt.toISOString(),offsetMinutes:r.offsetMinutes}});
+          action:{type:'setReminder',id:r.id,epgProgramId:r.epgProgramId,title:r.title,channelName:r.channelName,country:current.country,startsAt:r.startsAt.toISOString(),offsetMinutes:r.offsetMinutes}});
       }else{
         if(!plan.entries.length||plan.entries.length>50)throw new Error('INVALID_CHAT_PLAN');
         // Each operation and its taste evidence are committed with the receipt.

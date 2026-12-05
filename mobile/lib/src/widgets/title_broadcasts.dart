@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../core/date_labels.dart';
+import '../core/tv_guide_time.dart';
+import '../data/api_client.dart';
 
 import '../models/content.dart';
 import '../models/tv_program.dart';
@@ -16,7 +19,9 @@ class TitleBroadcasts extends ConsumerStatefulWidget {
 }
 
 class _TitleBroadcastsState extends ConsumerState<TitleBroadcasts> {
-  late Future<List<TvProgram>> request;
+  late Future<TitleAirings> request;
+  final elapsed = Stopwatch()..start();
+  Timer? boundary;
   @override
   void initState() {
     super.initState();
@@ -24,14 +29,22 @@ class _TitleBroadcastsState extends ConsumerState<TitleBroadcasts> {
   }
 
   void load() {
+    boundary?.cancel();
+    elapsed.reset();
     request = ref.read(appControllerProvider).demoMode
-        ? Future.value(<TvProgram>[])
+        ? Future.value((
+            programs: <TvProgram>[],
+            serverNow: DateTime.now().toUtc(),
+          ))
         : ref
               .read(nexApiClientProvider)
-              .list(
-                '/api/title/${widget.item.mediaType.name}/${widget.item.id}/broadcasts',
-              )
-              .then((rows) => rows.map(TvProgram.fromJson).toList());
+              .titleAirings(widget.item.mediaType.name, widget.item.id);
+  }
+
+  @override
+  void dispose() {
+    boundary?.cancel();
+    super.dispose();
   }
 
   @override
@@ -42,6 +55,9 @@ class _TitleBroadcastsState extends ConsumerState<TitleBroadcasts> {
 
   @override
   Widget build(BuildContext context) {
+    final zone = TvGuideTime.forCountry(
+      ref.watch(appControllerProvider.select((s) => s.country)),
+    );
     ref.listen(
       appControllerProvider.select(
         (s) => (s.country, s.demoMode, s.authenticated),
@@ -50,7 +66,7 @@ class _TitleBroadcastsState extends ConsumerState<TitleBroadcasts> {
         if (old != next) setState(load);
       },
     );
-    return FutureBuilder<List<TvProgram>>(
+    return FutureBuilder<TitleAirings>(
       future: request,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
@@ -70,7 +86,11 @@ class _TitleBroadcastsState extends ConsumerState<TitleBroadcasts> {
             ],
           );
         }
-        final programmes = snapshot.data ?? [];
+        final airings = snapshot.requireData;
+        final now = airings.serverNow.add(elapsed.elapsed);
+        final programmes = airings.programs
+            .where((p) => p.endsAt.isAfter(now))
+            .toList();
         if (programmes.isEmpty) {
           return const ListTile(
             contentPadding: EdgeInsets.zero,
@@ -81,30 +101,48 @@ class _TitleBroadcastsState extends ConsumerState<TitleBroadcasts> {
             ),
           );
         }
+        // Refresh relative dates and LIVE state exactly when a label can change.
+        final next = [
+          zone.midnight(zone.at(now), daysLater: 1),
+          for (final p in programmes) ...[
+            if (p.startsAt.isAfter(now)) p.startsAt,
+            p.endsAt,
+          ],
+        ].reduce((a, b) => a.isBefore(b) ? a : b);
+        boundary?.cancel();
+        boundary = Timer(next.difference(now), () {
+          if (mounted) setState(() {});
+        });
         return Column(
-          children: programmes
-              .map(
-                (p) => ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(p.isLive ? Icons.live_tv : Icons.tv_outlined),
-                  title: Text(broadcastLabel(p)),
-                  subtitle: Text(
-                    '${p.isLive ? 'LIVE · ' : ''}${localDateTimeLabel(p.startsAt)} – ${localTimeLabel(p.endsAt)}\n${p.title}',
-                  ),
-                  isThreeLine: true,
+          children: [
+            for (final p in programmes)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  p.isLiveAt(now) ? Icons.live_tv : Icons.tv_outlined,
                 ),
-              )
-              .toList(),
+                title: Text(broadcastLabel(p, now: now, guideTime: zone)),
+                subtitle: Text(
+                  '${p.isLiveAt(now) ? 'LIVE · ' : ''}${zone.dateTime(p.startsAt)} – ${zone.time(p.endsAt, withZone: true)}\n${p.title}',
+                ),
+                isThreeLine: true,
+              ),
+          ],
         );
       },
     );
   }
 }
 
-String broadcastLabel(TvProgram program, {DateTime? now}) {
-  final today = (now ?? DateTime.now()).toLocal();
-  final start = program.startsAt.toLocal();
-  if (!start.isAfter(today) && program.endsAt.isAfter(today)) {
+String broadcastLabel(
+  TvProgram program, {
+  DateTime? now,
+  TvGuideTime? guideTime,
+}) {
+  final instant = now ?? DateTime.now();
+  final today = guideTime?.at(instant) ?? instant.toLocal();
+  final start = guideTime?.at(program.startsAt) ?? program.startsAt.toLocal();
+  if (program.isLiveAt(instant)) {
     return 'Live now on ${program.channel}';
   }
   final days = DateTime.utc(

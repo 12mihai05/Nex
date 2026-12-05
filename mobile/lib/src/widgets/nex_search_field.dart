@@ -9,12 +9,14 @@ class NexSearchField extends StatelessWidget {
     required this.onChanged,
     required this.hintText,
     this.autofocus = false,
+    this.maxLength,
   });
 
   final TextEditingController controller;
   final ValueChanged<String> onChanged;
   final String hintText;
   final bool autofocus;
+  final int? maxLength;
 
   @override
   Widget build(BuildContext context) =>
@@ -25,10 +27,12 @@ class NexSearchField extends StatelessWidget {
           return TextField(
             controller: controller,
             autofocus: autofocus,
+            maxLength: maxLength,
             onChanged: onChanged,
             textInputAction: TextInputAction.search,
             decoration: InputDecoration(
               hintText: hintText,
+              counterText: maxLength == null ? null : '',
               prefixIcon: const Icon(Icons.search_rounded),
               suffixIcon: value.text.isEmpty
                   ? null

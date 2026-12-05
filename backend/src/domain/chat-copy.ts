@@ -2,6 +2,8 @@ import type {ChatBlock} from './types.js';
 
 export const chatVoice = 'Write like a thoughtful person having a conversation, not a search report. Answer the actual question first. Use everyday words, contractions, and short paragraphs. No em dashes, sales language, exaggerated enthusiasm, or phrases such as grounded matches, catalog-based candidates, and curated selections. Be specific about what is known and what changed. Do not claim any action unless the application confirms it.';
 
+export const chatFormatting = 'In reply text, use **bold** sparingly for film or series titles and *italics* for gentle emphasis. Use short ## headings for substantive replies with distinct sections, and put separate options or steps on their own lines with a "- " bullet. Keep short conversational replies in ordinary paragraphs. Do not use Markdown tables.';
+
 export function usableChatSuggestions(values: readonly string[]): string[] {
   const found = new Set<string>();
   const suggestions: string[] = [];

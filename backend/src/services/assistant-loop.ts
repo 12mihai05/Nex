@@ -2,6 +2,7 @@ import {z} from 'zod';
 import {zodResponsesFunction} from 'openai/helpers/zod';
 import type {ResponseInput,ResponseOutputItem,Tool} from 'openai/resources/responses/responses';
 import {runtimeDisplayInstruction} from '../domain/runtime-label.js';
+import {chatFormatting} from '../domain/chat-copy.js';
 
 export const assistantAnswerSchema=z.object({
   text:z.string().max(6000),
@@ -33,6 +34,7 @@ When declining a pending change, use cancel_pending so the old confirmation cann
 Explain your actual behavior accurately: a clear lasting preference such as "I dislike horror" may be saved without a separate confirmation, unless the user says not to save it. Ambiguous preferences need clarification. Library changes and corrections use confirmation previews. Do not claim all Taste updates require confirmation or special wording. A hypothetical preference is not a lasting statement and must not be saved.
 For a mixed request, perform both the requested read and the safe change workflow. After a change receipt, final text must ONLY answer any remaining read/discussion question, never repeat or paraphrase whether changes succeeded. If nothing else remains, final text must be empty. Include every recommended title in cards, not extra recommendations only in prose, so subsequent requests for others can exclude all of them. For a personal choice, read the saved Taste rather than asking the user to repeat it; choose one when asked for one.
 The final response is JSON matching the answer schema. cards must come from successful tool results. Clarifications have no unrelated cards. Recommendations should choose only genuinely suitable candidates based on their supplied metadata and the current goal. No mandatory verbatim-quote matching: use faithful interpretation, not fabricated plot facts. Avoid long synopses when the user wants a decision.
+${chatFormatting}
 The app sends a tapped suggestion verbatim as the user's next message. Use one self-contained user request or answer per entry, in the user's language: "Only college movies", "Something warmer", "Doar filme de comedie". Never write an assistant invitation, offer or instruction like "Tell me which one you’re leaning toward and I’ll pull more". That belongs only in your reply. Never join separate choices, truncate a phrase or emit confirmation commands. Leave suggestions empty when there is no helpful next turn.`;
 
 /** One model owns the conversation. Tools are bounded, validated server operations. */
