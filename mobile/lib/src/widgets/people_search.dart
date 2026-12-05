@@ -14,11 +14,13 @@ class PeopleSearch extends ConsumerStatefulWidget {
     super.key,
     this.onPick,
     this.excludedId,
+    this.excludedIds = const {},
     this.autofocus = true,
   });
 
   final ValueChanged<PersonSummary>? onPick;
   final int? excludedId;
+  final Set<int> excludedIds;
   final bool autofocus;
 
   @override
@@ -67,6 +69,7 @@ class _PeopleSearchState extends ConsumerState<PeopleSearch> {
       setState(() {
         final known = {
           widget.excludedId,
+          ...widget.excludedIds,
           ...results.map((person) => person.id),
         };
         results.addAll(response.people.where((person) => known.add(person.id)));

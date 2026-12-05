@@ -327,15 +327,12 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    16,
-                    0,
-                    16,
-                    widget.secondaryActions == null ? 12 : 0,
-                  ),
-                  child: Wrap(
-                    spacing: 8,
+                child: SingleChildScrollView(
+                  key: const PageStorageKey('home-toolbar'),
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(
+                    spacing: 4,
                     children: [
                       for (final entry in [
                         ('any', 'All'),
@@ -344,6 +341,11 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
                       ])
                         ChoiceChip(
                           label: Text(entry.$2),
+                          showCheckmark: false,
+                          padding: EdgeInsets.zero,
+                          labelPadding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                          ),
                           selected: type == entry.$1,
                           onSelected: (_) {
                             setState(() {
@@ -356,55 +358,71 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
                           },
                         ),
                       ActionChip(
-                        avatar: const Icon(Icons.tune, size: 18),
+                        padding: EdgeInsets.zero,
+                        labelPadding: const EdgeInsets.symmetric(horizontal: 7),
                         label: const Text('Filters'),
                         onPressed: editFilters,
                       ),
-                      if (genre != null)
-                        InputChip(
-                          label: Text(genre!),
-                          onDeleted: () {
-                            setState(() => genre = null);
-                            loadFilters();
-                          },
-                        ),
-                      if (watchStatus != 'new')
-                        InputChip(
-                          label: Text(
-                            watchStatus == 'again' ? 'Watch again' : 'Either',
-                          ),
-                          onDeleted: () {
-                            setState(() => watchStatus = 'new');
-                            loadFilters();
-                          },
-                        ),
-                      if (providers != null)
-                        InputChip(
-                          label: Text('${providers!.length} services'),
-                          onDeleted: () {
-                            setState(() => providers = null);
-                            loadFilters();
-                          },
-                        ),
-                      if (minimum != null || maximum != null)
-                        InputChip(
-                          label: Text(
-                            '${minimum ?? 1}–${maximum ?? 'any'} min',
-                          ),
-                          onDeleted: () {
-                            setState(() {
-                              minimum = null;
-                              maximum = null;
-                            });
-                            loadFilters();
-                          },
-                        ),
+                      ?widget.secondaryActions,
                     ],
                   ),
                 ),
               ),
-              if (widget.secondaryActions case final actions?)
-                SliverToBoxAdapter(child: actions),
+              if (genre != null ||
+                  watchStatus != 'new' ||
+                  providers != null ||
+                  minimum != null ||
+                  maximum != null)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Wrap(
+                      spacing: 6,
+                      children: [
+                        if (genre != null)
+                          InputChip(
+                            label: Text(genre!),
+                            onDeleted: () {
+                              setState(() => genre = null);
+                              loadFilters();
+                            },
+                          ),
+                        if (watchStatus != 'new')
+                          InputChip(
+                            label: Text(
+                              watchStatus == 'again' ? 'Watch again' : 'Either',
+                            ),
+                            onDeleted: () {
+                              setState(() => watchStatus = 'new');
+                              loadFilters();
+                            },
+                          ),
+                        if (providers != null)
+                          InputChip(
+                            label: Text('${providers!.length} services'),
+                            onDeleted: () {
+                              setState(() => providers = null);
+                              loadFilters();
+                            },
+                          ),
+                        if (minimum != null || maximum != null)
+                          InputChip(
+                            label: Text(
+                              '${minimum ?? 1}–${maximum ?? 'any'} min',
+                            ),
+                            onDeleted: () {
+                              setState(() {
+                                minimum = null;
+                                maximum = null;
+                              });
+                              loadFilters();
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              const SliverToBoxAdapter(child: SizedBox(height: 8)),
               if (filtering || (state.busy && hero == null))
                 const SliverToBoxAdapter(child: HomeSkeleton()),
               if (filterError != null)

@@ -278,6 +278,15 @@ it('keeps the exact same transport path for typed text and suggestions and does 
  const chat=new ChatService(users,catalog,ai,epg,{toolAssistant:true});await chat.respond('alice','Hello',session);await chat.respond('alice','Tell me about Moneyball',session);
  expect(route).not.toHaveBeenCalled();expect(ai.assistantStep).toHaveBeenCalledTimes(2);
 });
+it('preserves assistant formatting in the response and saved conversation',async()=>{
+ vi.spyOn(ai,'mode','get').mockReturnValue('live');
+ const content='## The characters\n\n- **Arrival** makes uncertainty *personal*.';
+ const step=vi.spyOn(ai,'assistantStep').mockResolvedValue({output:[],answer:{text:content,cards:[],suggestions:[]},inputTokens:10,outputTokens:10});
+ const result=await new ChatService(users,catalog,ai,epg,{toolAssistant:true}).respond('alice','Talk about the characters.',session);
+ expect(step.mock.calls[0]?.[0][0]).toMatchObject({role:'system',content:expect.stringContaining('Use short ## headings')});
+ expect(result.blocks).toEqual([{type:'text',purpose:'answer',content}]);
+ expect((await users.recentConversationMessages('alice',session)).at(-1)).toMatchObject({role:'assistant',content});
+});
 it('emits complete user follow-ups for college movies and drops malformed model suggestions without a retry', async () => {
  vi.spyOn(ai,'mode','get').mockReturnValue('live');
  const step = vi.spyOn(ai,'assistantStep').mockResolvedValueOnce({

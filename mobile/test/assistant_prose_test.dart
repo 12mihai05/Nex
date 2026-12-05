@@ -47,7 +47,7 @@ void main() {
       ),
     );
     final first = find.text('$intro\n\n');
-    final marker = find.text('- ').first;
+    final marker = find.text('• ').first;
     final item = find.text(
       'The Way Way Back este o comedie caldă despre vară.\n  Cu o poveste care începe încet.\n',
     );
@@ -66,7 +66,7 @@ void main() {
         .singleWhere((item) => item.type == ContextMenuButtonType.copy)
         .onPressed!();
     await tester.pumpAndSettle();
-    expect(copied, body.replaceAll('**', ''));
+    expect(copied, body.replaceAll('**', '').replaceAll('\n- ', '\n• '));
   });
 
   testWidgets(
@@ -81,9 +81,31 @@ void main() {
       expect(find.text('**The Way'), findsOneWidget);
       await render('- **The Way Way Back**\n- ');
       expect(find.text('The Way Way Back\n'), findsOneWidget);
-      expect(find.text('- '), findsNWidgets(2));
+      expect(find.text('• '), findsOneWidget);
+      expect(find.text('- '), findsOneWidget);
     },
   );
+
+  testWidgets('headings and emphasized text have distinct typography', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: AssistantProse(
+          '## Tonight\n\n- **Arrival** is *quiet*.\n- Watch **Moon** next.',
+          style: TextStyle(fontSize: 16),
+        ),
+      ),
+    );
+    final heading = tester.widget<Text>(find.text('Tonight\n'));
+    expect((heading.textSpan! as TextSpan).children!.first.style!.fontSize, 21);
+    final item = tester.widget<Text>(find.text('Arrival is quiet.\n'));
+    final spans =
+        ((item.textSpan! as TextSpan).children!.first as TextSpan).children!;
+    expect(spans[1].style!.fontWeight, FontWeight.w700);
+    expect(spans[3].style!.fontStyle, FontStyle.italic);
+    expect(find.text('• '), findsNWidgets(2));
+  });
 
   testWidgets(
     'selection colors stay legible on neutral fields and accent bubbles',

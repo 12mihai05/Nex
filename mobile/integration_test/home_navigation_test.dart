@@ -36,7 +36,7 @@ Future<void> verifyHomeNavigation(WidgetTester tester) async {
   expect(find.widgetWithText(AppBar, 'Nex'), findsOneWidget);
   expect(find.byType(NavigationBar), findsNothing);
   expect(find.byType(SegmentedButton<bool>), findsNothing);
-  await tester.tap(find.text('Coming to cinemas').hitTestable());
+  await tester.tap(find.text('Cinema').hitTestable());
   await tester.pumpAndSettle();
   expect(find.byType(UpcomingMovies), findsOneWidget);
   expect(find.widgetWithText(AppBar, 'Coming to cinemas'), findsOneWidget);
@@ -45,7 +45,7 @@ Future<void> verifyHomeNavigation(WidgetTester tester) async {
   await tester.pumpAndSettle();
   expect(find.widgetWithText(AppBar, 'Nex'), findsOneWidget);
 
-  await tester.tap(find.text('TV Guide').hitTestable());
+  await tester.tap(find.text('TV').hitTestable());
   await tester.pumpAndSettle();
   final guide = find.byType(TvGuideScreen);
   expect(tester.widget<TvGuideScreen>(guide).active, isTrue);

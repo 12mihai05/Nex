@@ -15,14 +15,14 @@ export class ChatTvGuide {
   constructor(private users:UserRepository,private catalog:TmdbRepository,private ai:AiService,private epg:EpgService){}
   async handle(userId:string,sessionId:string,message:string,persistReply=true,planned?:TvPlan):Promise<ChatBlock[]>{
     const [state,context,history]=await Promise.all([this.users.getRecommendationState(userId),this.users.getSessionContext(userId,sessionId),this.users.recentConversationMessages(userId,sessionId)]);
-    let country=explicitCountry(message)??state.country,timezone=country!==state.country?countryTimezones[country]??state.timezone:state.timezone;
+    let country=explicitCountry(message)??state.country,timezone=countryTimezones[country]??'UTC';
     const priorCountry=(context.tv as {country?:string}|undefined)?.country;
     const countries=[...new Set([country,...(priorCountry&&priorCountry in countryTimezones?[priorCountry]:[])])];
     let channels=(await Promise.all(countries.map(async code=>(await this.epg.chatChannels(code)).map(c=>({...c,country:code}))))).flat();
     const now=new Date();
     const localDate=(date:Date)=>new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(date);
     const reply=async(content:string,programs:TvListing[]=[]):Promise<ChatBlock[]>=>{
-      const blocks:ChatBlock[]=[{type:'text',content},...(programs.length?[{type:'tv_carousel' as const,items:programs}]:[])];
+      const blocks:ChatBlock[]=[{type:'text',content},...(programs.length?[{type:'tv_carousel' as const,items:programs.map(p=>({...p,country}))}]:[])];
       if(persistReply){const id=await this.users.addConversationMessage(userId,sessionId,'assistant',content,blocks);
       if(programs.length)await this.users.saveDisplayedReferences(userId,sessionId,id,programs.map(p=>broadcastReference(p,country)));}
       return blocks;
@@ -31,7 +31,7 @@ export class ChatTvGuide {
     if(plan.clarification)return reply(plan.clarification);
     if(plan.country){
       if(!(plan.country in countryTimezones))return reply('Which supported country should I check for TV listings?');
-      country=plan.country;timezone=country===state.country?state.timezone:countryTimezones[country]!;
+      country=plan.country;timezone=countryTimezones[country]!;
       if(!countries.includes(country))channels=(await this.epg.chatChannels(country)).map(c=>({...c,country}));
     }
     channels=channels.filter(c=>c.country===country);

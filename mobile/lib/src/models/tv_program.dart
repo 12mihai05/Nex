@@ -9,6 +9,7 @@ class TvProgram {
     required this.endsAt,
     this.description,
     this.logoUrl,
+    this.country,
     this.channelId = '',
     this.favorite = false,
   });
@@ -19,6 +20,7 @@ class TvProgram {
   final DateTime endsAt;
   final String? description;
   final String? logoUrl;
+  final String? country;
   final String channelId;
   final bool favorite;
   String? get durationLabel =>
@@ -29,13 +31,13 @@ class TvProgram {
     title: json['title'] as String,
     channel: (json['channel'] as Map)['name'] as String,
     channelId: (json['channel'] as Map)['id'] as String? ?? '',
-    startsAt: DateTime.parse(json['startAt'] as String).toLocal(),
-    endsAt: DateTime.parse(json['endAt'] as String).toLocal(),
+    startsAt: DateTime.parse(json['startAt'] as String).toUtc(),
+    endsAt: DateTime.parse(json['endAt'] as String).toUtc(),
     description: json['description'] as String?,
+    logoUrl: (json['channel'] as Map)['logoUrl'] as String?,
+    country: json['country'] as String?,
     favorite: json['favorite'] == true,
   );
-  bool get isLive {
-    final now = DateTime.now();
-    return startsAt.isBefore(now) && endsAt.isAfter(now);
-  }
+  bool get isLive => isLiveAt(DateTime.now());
+  bool isLiveAt(DateTime now) => !startsAt.isAfter(now) && endsAt.isAfter(now);
 }

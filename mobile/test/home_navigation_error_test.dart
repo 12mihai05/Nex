@@ -99,7 +99,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(claims.lastOrNull, isFalse);
 
-      for (final destination in ['Coming to cinemas', 'TV Guide']) {
+      for (final destination in ['Cinema', 'TV']) {
         claims.clear();
         await tester.tap(find.text(destination).hitTestable());
         await tester.pumpAndSettle();
@@ -154,7 +154,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       final tapNotification = NotificationService.instance.onReleaseTap;
       expect(tapNotification, isNotNull);
-      await tester.tap(find.text('TV Guide'));
+      await tester.tap(find.text('TV'));
       await tester.pump();
       expect(api.guideCalls, 1);
       await tester.tap(find.byTooltip('Open Chat'));
@@ -172,7 +172,10 @@ void main() {
       expect(NotificationService.instance.onReleaseTap, same(tapNotification));
 
       await tester.tap(find.byTooltip('Close Chat'));
+      await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(find.byType(ChatScreen), findsNothing);
       await tester.tap(find.byTooltip('Open Chat'));
       await tester.pump(const Duration(milliseconds: 400));
       expect(
@@ -229,6 +232,52 @@ void main() {
     },
   );
   testWidgets(
+    'Chat grows from the launcher and expands to the entire viewport',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(appControllerProvider.notifier).enterDemo();
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: HomeShell()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final launcher = find.byType(FloatingActionButton);
+      final start = tester.getRect(launcher);
+      final chat = find.byType(ChatScreen);
+      await tester.tap(launcher);
+      await tester.pump();
+      expect(tester.getRect(chat), start);
+      await tester.pump(const Duration(milliseconds: 160));
+      final halfway = tester.getRect(chat);
+      expect(halfway.width, greaterThan(start.width));
+      expect(halfway.width, lessThan(352));
+      await tester.pumpAndSettle();
+      final island = tester.getRect(chat);
+      expect(island.center, const Offset(200, 400));
+      expect(island.width, closeTo(352, .01));
+      expect(island.height, closeTo(704, .01));
+      await tester.tap(find.byTooltip('Expand Chat'));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(chat), const Rect.fromLTWH(0, 0, 400, 800));
+      await tester.tap(find.byTooltip('Close Chat'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      final returning = tester.getRect(chat);
+      expect(returning.right, inExclusiveRange(start.right, 400));
+      expect(returning.bottom, inExclusiveRange(start.bottom, 800));
+      await tester.pumpAndSettle();
+      expect(chat, findsNothing);
+      expect(tester.getRect(launcher), start);
+    },
+  );
+  testWidgets(
     'Back closes overlays then Chat then TV; reopening Chat restores the draft',
     (tester) async {
       tester.view.physicalSize = const Size(320, 800);
@@ -256,8 +305,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(NavigationBar), findsNothing);
       expect(find.byType(SegmentedButton<bool>), findsNothing);
-      expect(find.text('Coming to cinemas').hitTestable(), findsOneWidget);
-      await tester.tap(find.text('TV Guide').hitTestable());
+      await tester.ensureVisible(find.text('Cinema'));
+      expect(find.text('Cinema').hitTestable(), findsOneWidget);
+      await tester.ensureVisible(find.text('TV'));
+      await tester.tap(find.text('TV').hitTestable());
       await tester.pumpAndSettle();
       expect(
         tester.widget<TvGuideScreen>(find.byType(TvGuideScreen)).active,
@@ -278,8 +329,22 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byTooltip('Collapse Chat'), findsOneWidget);
       expect(find.byTooltip('Close Chat').hitTestable(), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(composer, findsOneWidget);
+      expect(
+        tester
+            .widget<EditableText>(
+              find.descendant(
+                of: composer,
+                matching: find.byType(EditableText),
+              ),
+            )
+            .focusNode
+            .hasFocus,
+        isFalse,
+      );
       tester.view.resetViewInsets();
-      FocusManager.instance.primaryFocus?.unfocus();
       showDialog<void>(
         context: tester.element(find.byType(ChatScreen)),
         builder: (_) => const AlertDialog(title: Text('Overlay')),
@@ -308,7 +373,7 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byTooltip('Back to Home'), findsNothing);
-      expect(find.text('TV Guide').hitTestable(), findsOneWidget);
+      expect(find.text('TV').hitTestable(), findsOneWidget);
       expect(find.byType(BrowseScreen), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },

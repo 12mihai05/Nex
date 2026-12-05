@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../core/date_labels.dart';
+import '../core/tv_guide_time.dart';
 import '../models/tv_program.dart';
 
 class ReminderSheet extends StatefulWidget {
@@ -11,11 +11,13 @@ class ReminderSheet extends StatefulWidget {
     this.saved = false,
     this.onBack,
     this.currentTime,
+    this.guideTime = TvGuideTime.utc,
   });
   final VoidCallback? onBack;
   final TvProgram program;
   final bool saved;
   final DateTime Function()? currentTime;
+  final TvGuideTime guideTime;
   @override
   State<ReminderSheet> createState() => _ReminderSheetState();
 }
@@ -75,7 +77,7 @@ class _ReminderSheetState extends State<ReminderSheet> {
             style: Theme.of(context).textTheme.titleMedium,
           ),
           Text(
-            '${widget.program.channel} · ${localDateTimeLabel(widget.program.startsAt)}',
+            '${widget.program.channel} · ${widget.guideTime.dateTime(widget.program.startsAt)}',
           ),
           const SizedBox(height: 24),
           Wrap(
@@ -133,7 +135,9 @@ class _ReminderSheetState extends State<ReminderSheet> {
                   const Icon(Icons.notifications_outlined),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: Text('Notify me on ${localDateTimeLabel(time)}'),
+                    child: Text(
+                      'Notify me on ${widget.guideTime.dateTime(time)}',
+                    ),
                   ),
                 ],
               ),

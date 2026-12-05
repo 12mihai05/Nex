@@ -129,7 +129,7 @@ void main() {
     }
     expect(find.byTooltip('Your service'), findsNWidgets(3));
     expect(find.text('Availability data by JustWatch'), findsOneWidget);
-    expect(find.text('Open regional watch options'), findsOneWidget);
+    expect(find.text('Where to watch on TMDB'), findsOneWidget);
     if (visual) {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
@@ -157,7 +157,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.requests, hasLength(2));
     expect(find.text('Example Stream'), findsNothing);
-    expect(find.text('Open regional watch options'), findsNothing);
+    expect(find.text('Where to watch on TMDB'), findsNothing);
 
     api.requests.last.completeError(TimeoutException('Offline'));
     await tester.pumpAndSettle();
@@ -173,6 +173,50 @@ void main() {
     expect(find.text('No watch offers reported in GB.'), findsOneWidget);
     expect(find.text('Example Stream'), findsNothing);
   });
+
+  testWidgets(
+    'a publisher edition has a named link without claiming a subscription',
+    (tester) async {
+      final api = WatchOffersApi();
+      final container = await viewer(api);
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: TitleLoader(id: 395991, mediaType: 'movie'),
+          ),
+        ),
+      );
+      api.requests.single.complete(
+        ContentItem.fromJson({
+          'id': 395991,
+          'title': 'Only the Brave',
+          'availabilityStatus': 'reported',
+          'providerEdition': {
+            'region': 'RO',
+            'title': 'Line of Fire',
+            'provider': 'Prime Video',
+            'url':
+                'https://www.primevideo.com/detail/0F73LV3KDS1BP0XH3DM2Q1189X',
+          },
+        }),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Check Line of Fire on Prime Video'), findsOneWidget);
+      expect(
+        find.text('Subscription availability is unconfirmed in RO.'),
+        findsOneWidget,
+      );
+      expect(find.text('Subscription'), findsNothing);
+      await container.read(appControllerProvider.notifier).updateCountry('GB');
+      await tester.pump();
+      expect(find.text('Check Line of Fire on Prime Video'), findsNothing);
+      api.requests.last.complete(title(status: 'reported'));
+      await tester.pumpAndSettle();
+      expect(find.text('Check Line of Fire on Prime Video'), findsNothing);
+    },
+  );
 
   testWidgets('cold details retain title when only the provider lookup fails', (
     tester,

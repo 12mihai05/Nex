@@ -34,6 +34,12 @@ class DetailScreen extends ConsumerWidget {
     final availabilityFailed =
         watchOffersFailed || item.availabilityStatus == 'unavailable';
     final watchLink = Uri.tryParse(item.availabilityLink ?? '');
+    final edition = item.providerEdition;
+    final hasEdition =
+        edition != null &&
+        edition.region == state.country &&
+        !watchOffersPending &&
+        !watchOffersFailed;
     return Scaffold(
       body: CustomScrollView(
         slivers: [
@@ -191,7 +197,9 @@ class DetailScreen extends ConsumerWidget {
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.info_outline),
                         title: Text(
-                          'No watch offers reported in ${state.country}.',
+                          hasEdition
+                              ? 'Subscription availability is unconfirmed in ${state.country}.'
+                              : 'No watch offers reported in ${state.country}.',
                         ),
                       )
                     else
@@ -231,34 +239,20 @@ class DetailScreen extends ConsumerWidget {
                     if (watchLink != null &&
                         watchLink.scheme == 'https' &&
                         watchLink.hasAuthority)
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: TextButton.icon(
-                          onPressed: () async {
-                            bool opened;
-                            try {
-                              opened = await launchUrl(
-                                watchLink,
-                                mode: LaunchMode.externalApplication,
-                              );
-                            } catch (_) {
-                              opened = false;
-                            }
-                            if (!opened && context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Could not open watch options.',
-                                  ),
-                                ),
-                              );
-                            }
-                          },
-                          icon: const Icon(Icons.open_in_new),
-                          label: const Text('Open regional watch options'),
-                        ),
+                      _WatchLink(
+                        url: watchLink,
+                        label:
+                            watchLink.host == 'www.themoviedb.org' ||
+                                watchLink.host == 'themoviedb.org'
+                            ? 'Where to watch on TMDB'
+                            : 'Where to watch on ${watchLink.host}',
                       ),
                   ],
+                  if (hasEdition)
+                    _WatchLink(
+                      url: edition.url,
+                      label: 'Check ${edition.title} on ${edition.provider}',
+                    ),
                   const SizedBox(height: 22),
                   Text('On TV', style: Theme.of(context).textTheme.titleLarge),
                   const SizedBox(height: 8),
@@ -271,4 +265,30 @@ class DetailScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+class _WatchLink extends StatelessWidget {
+  const _WatchLink({required this.url, required this.label});
+
+  final Uri url;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => TextButton.icon(
+    onPressed: () async {
+      bool opened;
+      try {
+        opened = await launchUrl(url, mode: LaunchMode.externalApplication);
+      } catch (_) {
+        opened = false;
+      }
+      if (!opened && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open this listing.')),
+        );
+      }
+    },
+    icon: const Icon(Icons.open_in_new),
+    label: Text(label),
+  );
 }

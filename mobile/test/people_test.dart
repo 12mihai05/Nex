@@ -20,6 +20,7 @@ const anotherAnna = PersonSummary(
   knownFor: ['Other film'],
 );
 const alex = PersonSummary(id: 2, name: 'Alex Test');
+const max = PersonSummary(id: 4, name: 'Max Test');
 
 ContentItem movie(int id, String title, {List<CastCredit>? cast}) =>
     ContentItem(
@@ -37,7 +38,8 @@ typedef FilmographyRequest = ({
   int id,
   String mediaType,
   int? genre,
-  int? coStar,
+  List<int> coStars,
+  String? query,
   String? after,
 });
 
@@ -62,13 +64,16 @@ class ActorApi extends ReleaseApi {
     String mediaType = 'any',
     int? genre,
     int? coStar,
+    Iterable<int> coStars = const [],
+    String? query,
     String? after,
   }) async {
     requests.add((
       id: id,
       mediaType: mediaType,
       genre: genre,
-      coStar: coStar,
+      coStars: coStars.toList(),
+      query: query,
       after: after,
     ));
     if (failNextFilmography) {
@@ -78,14 +83,16 @@ class ActorApi extends ReleaseApi {
     return FilmographyPage(
       person: id == 3 ? anotherAnna : anna,
       genres: const [FilmographyGenre(id: 18, name: 'Drama')],
-      next: after == null && coStar == null ? '2021-01-02/movie:42' : null,
+      next: after == null && coStars.isEmpty && (query?.isEmpty ?? true)
+          ? '2021-01-02/movie:42'
+          : null,
       credits: [
-        if (after != null)
+        if (query == 'Later page' || after != null)
           FilmographyCredit(
             item: movie(43, 'Later page'),
             characters: const ['Driver'],
           )
-        else if (coStar != null)
+        else if (coStars.isNotEmpty)
           FilmographyCredit(
             item: mediaType == 'series'
                 ? ContentItem.fromJson({
@@ -203,14 +210,19 @@ void main({
       await capture?.call(tester, 'actor-02-people-search');
       await tester.tap(find.text('First film'));
       await tester.pumpAndSettle();
-      expect(api.requests.single.id, 1);
+      expect(api.requests.first.id, 1);
       expect(find.text('Filmography'), findsOneWidget);
+      expect(find.text('Anna Test'), findsOneWidget);
 
-      await tester.ensureVisible(find.text('Load more'));
-      await tester.tap(find.text('Load more'));
-      await tester.pumpAndSettle();
       expect(api.requests.last.after, '2021-01-02/movie:42');
+      expect(find.text('Load more'), findsNothing);
       expect(find.text('Later page'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Later page');
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(api.requests.last.query, 'Later page');
+      expect(api.requests.last.after, isNull);
+      expect(find.text('First film'), findsNothing);
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.text('Anna Test'), findsNWidgets(3));
@@ -246,21 +258,38 @@ void main({
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ActionChip, 'Co-star'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), 'Alex Test');
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Search people by name').last,
+        'Alex Test',
+      );
       await tester.pump(const Duration(milliseconds: 350));
       api.people['Alex Test']!.complete((people: [alex], hasMore: false));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(ListTile, 'Alex Test'));
       await tester.pumpAndSettle();
-      expect(api.requests.last, (
-        id: 3,
-        mediaType: 'movie',
-        genre: 18,
-        coStar: 2,
-        after: null,
-      ));
+      expect(api.requests.last.mediaType, 'movie');
+      expect(api.requests.last.genre, 18);
+      expect(api.requests.last.coStars, [2]);
+      expect(api.requests.last.after, isNull);
 
       await capture?.call(tester, 'actor-04-shared-movie');
+      await tester.tap(find.widgetWithText(ActionChip, 'Add co-star'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Search people by name').last,
+        'Test',
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      api.people['Test']!.complete((people: [alex, max], hasMore: false));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(ListTile, 'Alex Test'), findsNothing);
+      await tester.tap(find.widgetWithText(ListTile, 'Max Test'));
+      await tester.pumpAndSettle();
+      expect(api.requests.last.coStars, [2, 4]);
+      final chip = find.widgetWithText(InputChip, 'Max Test');
+      tester.widget<InputChip>(chip).onDeleted!();
+      await tester.pumpAndSettle();
+      expect(api.requests.last.coStars, [2]);
       await tester.tap(find.widgetWithText(ChoiceChip, 'Series'));
       await tester.pumpAndSettle();
       expect(find.text('Shared series'), findsOneWidget);

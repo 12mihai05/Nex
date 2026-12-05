@@ -3,7 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
-import '../core/date_labels.dart';
+import '../core/tv_guide_time.dart';
 
 class NotificationService {
   NotificationService();
@@ -78,6 +78,7 @@ class NotificationService {
     String? channelName,
     required DateTime startsAt,
     required int offsetMinutes,
+    TvGuideTime guideTime = TvGuideTime.utc,
   }) async {
     if (offsetMinutes < 0 || offsetMinutes > 1440) {
       throw ArgumentError('Invalid reminder offset.');
@@ -92,8 +93,8 @@ class NotificationService {
     await _plugin.zonedSchedule(
       id: id,
       title: title,
-      body: reminderBody(channelName, startsAt, offsetMinutes),
-      scheduledDate: tz.TZDateTime.from(when, tz.local),
+      body: reminderBody(channelName, startsAt, offsetMinutes, guideTime),
+      scheduledDate: tz.TZDateTime.from(when, tz.UTC),
       notificationDetails: const NotificationDetails(
         android: AndroidNotificationDetails(
           'nex_tv_reminders',
@@ -162,9 +163,10 @@ class NotificationService {
   static String reminderBody(
     String? channelName,
     DateTime startsAt,
-    int offsetMinutes,
-  ) =>
-      '${channelName ?? "TV reminder"} · ${localTimeLabel(startsAt)} · ${offsetMinutes == 0 ? "Starting now" : "In $offsetMinutes min"}';
+    int offsetMinutes, [
+    TvGuideTime guideTime = TvGuideTime.utc,
+  ]) =>
+      '${channelName ?? "TV reminder"} · ${guideTime.time(startsAt, withZone: true)} · ${offsetMinutes == 0 ? "Starting now" : "In $offsetMinutes min"}';
   Future<void> cancel(int id) async {
     if (_supported && await initialize()) await _plugin.cancel(id: id);
   }

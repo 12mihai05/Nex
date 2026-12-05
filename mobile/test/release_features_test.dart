@@ -66,6 +66,8 @@ void main() {
   testWidgets(
     'Cinema releases are a Home destination and returning preserves Movies selection',
     (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
       final c = ProviderContainer();
       addTearDown(c.dispose);
       c.read(appControllerProvider.notifier).enterDemo();
@@ -76,7 +78,16 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Coming to cinemas').hitTestable(), findsOneWidget);
+      final controls = ['All', 'Movies', 'Series', 'Filters', 'TV', 'Cinema'];
+      final center = tester.getCenter(find.text('All')).dy;
+      for (final control in controls) {
+        await tester.ensureVisible(find.text(control));
+        expect(
+          tester.getCenter(find.text(control).hitTestable()).dy,
+          closeTo(center, 3),
+        );
+      }
+      await tester.ensureVisible(find.text('Movies'));
       await tester.tap(find.text('Movies'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Filters'));
@@ -91,7 +102,8 @@ void main() {
       );
       Navigator.of(tester.element(filterSheet)).pop();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Coming to cinemas').hitTestable());
+      await tester.ensureVisible(find.text('Cinema'));
+      await tester.tap(find.text('Cinema').hitTestable());
       await tester.pumpAndSettle();
       expect(find.byType(UpcomingMovies), findsOneWidget);
       expect(find.text('Romania'), findsOneWidget);
@@ -132,7 +144,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(api.pages, isEmpty);
-      await tester.tap(find.text('Coming to cinemas').hitTestable());
+      await tester.tap(find.text('Cinema').hitTestable());
       await tester.pumpAndSettle();
       final cinema = find.byType(UpcomingMovies);
       expect(find.text('Cinema · 18 Dec 2026'), findsWidgets);
@@ -146,7 +158,7 @@ void main() {
       await tester.tap(find.byTooltip('Back to Home'));
       await tester.pumpAndSettle();
       expect(cinema, findsNothing);
-      await tester.tap(find.text('Coming to cinemas').hitTestable());
+      await tester.tap(find.text('Cinema').hitTestable());
       await tester.pumpAndSettle();
       expect(tester.state<ScrollableState>(scroll).position.pixels, 400);
       expect(api.pages, [1]);

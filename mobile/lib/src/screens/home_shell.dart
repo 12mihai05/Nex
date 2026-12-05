@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'browse_screen.dart';
-import 'chat_screen.dart';
 import 'tv_screen.dart';
 import 'upcoming_movies.dart';
 
@@ -10,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../state/app_controller.dart';
 import '../services/release_notification_service.dart';
 import '../widgets/top_bar.dart';
+import '../widgets/chat_island.dart';
 
 import 'package:go_router/go_router.dart';
 
@@ -31,6 +31,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   static const _launcherClearance = 76.0;
   var _draft = TextEditingValue.empty;
   final _chatScroll = PageStorageBucket();
+  final _chatLauncher = GlobalKey();
   var _surface = _HomeSurface.home;
   bool _chatOpen = false;
   bool _visitedCinemas = false;
@@ -99,47 +100,34 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
   Future<void> _openChat() async {
     if (_chatOpen) return;
+    final navigator = Navigator.of(context);
+    final overlay = navigator.overlay!.context.findRenderObject()! as RenderBox;
+    final launcher =
+        _chatLauncher.currentContext!.findRenderObject()! as RenderBox;
+    final origin = launcher.localToGlobal(Offset.zero, ancestor: overlay);
+    final bounds = origin & launcher.size;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     FocusScope.of(context).unfocus();
     setState(() => _chatOpen = true);
-    var expanded = false;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
+    final route = RawDialogRoute<void>(
+      barrierDismissible: true,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      barrierColor: Colors.black54,
       requestFocus: false,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
-          ? AnimationStyle.noAnimation
-          : null,
-      builder: (context) => StatefulBuilder(
-        builder: (context, update) {
-          final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
-          final fullHeight = expanded || keyboardOpen;
-          return FractionallySizedBox(
-            heightFactor: fullHeight ? 1 : .82,
-            child: PageStorage(
-              bucket: _chatScroll,
-              child: ChatScreen(
-                initialDraft: _draft,
-                onDraftChanged: (value) => _draft = value,
-                expanded: fullHeight,
-                onResize: () {
-                  if (keyboardOpen) FocusScope.of(context).unfocus();
-                  update(() => expanded = !fullHeight);
-                },
-                onClose: () {
-                  FocusScope.of(context).unfocus();
-                  Navigator.of(context).pop();
-                },
-              ),
-            ),
-          );
-        },
+      transitionDuration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 320),
+      transitionBuilder: (_, _, _, child) => child,
+      pageBuilder: (context, animation, _) => ChatIsland(
+        launcher: bounds,
+        animation: animation,
+        initialDraft: _draft,
+        onDraftChanged: (value) => _draft = value,
+        scrollStorage: _chatScroll,
       ),
     );
+    await navigator.push(route);
+    await route.completed;
     if (!mounted) return;
     setState(() => _chatOpen = false);
     if (widget.openChat) _clearEntryRoute();
@@ -227,11 +215,15 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             ),
           ),
         ),
-        floatingActionButton: FloatingActionButton.extended(
-          onPressed: _openChat,
-          tooltip: 'Open Chat',
-          icon: const Icon(Icons.chat_bubble_outline),
-          label: const Text('Chat'),
+        floatingActionButton: Opacity(
+          opacity: _chatOpen ? 0 : 1,
+          child: FloatingActionButton.extended(
+            key: _chatLauncher,
+            onPressed: _chatOpen ? null : _openChat,
+            tooltip: 'Open Chat',
+            icon: const Icon(Icons.chat_bubble_outline),
+            label: const Text('Chat'),
+          ),
         ),
       ),
     );
@@ -244,34 +236,33 @@ class _HomeLinks extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final style = TextButton.styleFrom(
-      foregroundColor: theme.colorScheme.onSurfaceVariant,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      iconSize: 16,
-      textStyle: theme.textTheme.labelMedium?.copyWith(
-        fontWeight: FontWeight.w600,
-      ),
-    );
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Wrap(
-        spacing: 4,
-        children: [
-          TextButton.icon(
-            style: style,
-            onPressed: onTv,
-            icon: const Icon(Icons.live_tv_outlined),
-            label: const Text('TV Guide'),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          height: 20,
+          child: VerticalDivider(
+            width: 12,
+            color: Theme.of(context).dividerColor,
           ),
-          TextButton.icon(
-            style: style,
-            onPressed: onCinemas,
-            icon: const Icon(Icons.event_outlined),
-            label: const Text('Coming to cinemas'),
+        ),
+        TextButton(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(44, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
           ),
-        ],
-      ),
+          onPressed: onTv,
+          child: const Text('TV'),
+        ),
+        TextButton(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+          ),
+          onPressed: onCinemas,
+          child: const Text('Cinema'),
+        ),
+      ],
     );
   }
 }

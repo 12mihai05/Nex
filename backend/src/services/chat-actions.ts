@@ -39,9 +39,10 @@ export class ChatActions {
     if(displayed.length>1&&/\b(this|that|it)\b/i.test(message)&&! /\b(first|second|third|fourth|fifth|last|all|these|those)\b/i.test(message)&&
       !displayed.some(r=>{const title=JSON.parse(r.metadataJson??'{}').title;return typeof title==='string'&&title.length>2&&normalizedTitle(message).includes(normalizedTitle(title));}))
       return text('Which one do you mean? Tell me its title or position in the cards. Nothing has changed.');
+    const guideTimezone=countryTimezones[profile.country]??'UTC';
     let intent;
-    try{intent=await this.ai.parseActions(message,{country:profile.country,timezone:profile.timezone,
-      today:new Intl.DateTimeFormat('en-CA',{timeZone:profile.timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),
+    try{intent=await this.ai.parseActions(message,{country:profile.country,timezone:guideTimezone,
+      today:new Intl.DateTimeFormat('en-CA',{timeZone:guideTimezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),
       displayed:displayed.map(r=>({position:r.position,type:r.contentType,...JSON.parse(r.metadataJson??'{}')}))});}
     catch{return text('I couldn’t safely read that action request. Nothing was changed. Please try again; the library and TV reminder buttons still work.');}
     if(intent.kind==='none')return null;
@@ -98,7 +99,7 @@ export class ChatActions {
       const ref=r.position===null?undefined:displayed.find(p=>p.position===r.position&&p.contentType==='liveEvent');
       const referenceCountry=ref?JSON.parse(ref.metadataJson??'{}').country as string|undefined:undefined;
       if(r.country&&referenceCountry&&r.country!==referenceCountry)return text('That card belongs to a different country’s guide. Please specify the broadcast you want.');
-      const country=r.country??referenceCountry??profile.country,timezone=country!==profile.country?countryTimezones[country]:profile.timezone;
+      const country=r.country??referenceCountry??profile.country,timezone=countryTimezones[country];
       if(!timezone)return text('No reminder saved: that country’s TV timezone is not configured.');
       plan.country=country;plan.timezone=timezone;
       let programs;

@@ -47,6 +47,8 @@ it("requires a session and exposes the people and cast routes to a test account"
     expect(await (await get("/api/people/42/filmography")).json()).toMatchObject({data: {person, credits: [], next: null}});
     expect(await (await get("/api/title/movie/1/cast")).json()).toMatchObject({data: [{...person, order: 0}]});
     expect((await get("/api/people/42/filmography?coStar=42")).status).toBe(400);
+    expect((await get("/api/people/42/filmography?coStars=2,42")).status).toBe(400);
+    expect((await get("/api/people/42/filmography?coStars=2,nope")).status).toBe(400);
     expect((await get("/api/people/42/filmography?after=invalid")).status).toBe(400);
   } finally {
     await closeDatabase();
@@ -124,6 +126,9 @@ it("intersects cast identities and filters before paging without per-title reque
     }
     if (url.pathname.endsWith("/person/1")) return Response.json(actor);
     if (url.pathname.endsWith("/person/2")) return Response.json(coStar);
+    if (url.pathname.endsWith("/person/3")) return Response.json({
+      id: 3, name: "Another co-star", combined_credits: {cast: [movie(40), series]},
+    });
     return new Response(null, {status: 404});
   });
   vi.stubGlobal("fetch", fetcher);
@@ -143,6 +148,15 @@ it("intersects cast identities and filters before paging without per-title reque
 
   const shared = await catalog.filmography(1, {mediaType: "any", coStar: 2});
   expect(shared?.credits.map(credit => credit.item.id)).toEqual([50, 40, 41]);
+  const allCoStars = await catalog.filmography(1, filmographyQuerySchema.parse({
+    coStar: "2", coStars: "2,3",
+  }));
+  expect(allCoStars?.credits.map(credit => credit.item.title)).toEqual(["Film 40"]);
+  const characterMatch = await catalog.filmography(1, {mediaType: "any", q: "nàrrator"});
+  expect(characterMatch?.credits.map(credit => credit.item.title)).toEqual(["Film 40"]);
+  const entireFilmography = await catalog.filmography(1, {mediaType: "movie", q: "film 9"});
+  expect(first?.credits.some(credit => credit.item.title === "Film 9")).toBe(false);
+  expect(entireFilmography?.credits.map(credit => credit.item.title)).toEqual(["Film 9"]);
   const filtered = await catalog.filmography(1, {mediaType: "movie", coStar: 2, genre: 35});
   expect(filtered?.credits.map(credit => credit.item.id)).toEqual([41]);
   const seriesOnly = await catalog.filmography(1, {mediaType: "series", coStar: 2});

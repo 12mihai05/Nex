@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/tv_guide_time.dart';
 import '../data/api_client.dart';
 import '../data/demo_data.dart';
 import '../models/chat_message.dart';
@@ -1280,21 +1281,13 @@ class AppController extends Notifier<AppState> {
           case 'tv_carousel':
             blocks.add(
               TvCarouselChatBlock(
-                (block['items'] as List).map((raw) {
-                  final item = (raw as Map).cast<String, dynamic>();
-                  final channel = (item['channel'] as Map)
-                      .cast<String, dynamic>();
-                  return TvProgram(
-                    id: item['id'] as String,
-                    title: item['title'] as String,
-                    channel: channel['name'] as String,
-                    startsAt: DateTime.parse(item['startAt'] as String)
-                        .toLocal(),
-                    endsAt: DateTime.parse(item['endAt'] as String).toLocal(),
-                    description: item['description'] as String?,
-                    logoUrl: channel['logoUrl'] as String?,
-                  );
-                }).toList(),
+                (block['items'] as List)
+                    .map(
+                      (raw) => TvProgram.fromJson(
+                        (raw as Map).cast<String, dynamic>(),
+                      ),
+                    )
+                    .toList(),
               ),
             );
           case 'quick_actions':
@@ -1441,17 +1434,18 @@ class AppController extends Notifier<AppState> {
     if (!state.remindersEnabled) {
       throw StateError('Reminders are disabled in Settings.');
     }
+    final country = program.country ?? state.country;
     final record = state.demoMode
         ? <String, dynamic>{
             'id': program.id,
             'epgProgramId': program.id,
             'title': program.title,
             'channelName': program.channel,
-            'startsAt': program.startsAt.toIso8601String(),
+            'startsAt': program.startsAt.toUtc().toIso8601String(),
             'offsetMinutes': offsetMinutes,
           }
         : await _api.saveReminder(program.id, offsetMinutes);
-    await _scheduleSavedReminder(record);
+    await _scheduleSavedReminder({...record, 'country': country});
   }
 
   Future<void> _scheduleSavedReminder(Map<String, dynamic> record) async {
@@ -1465,6 +1459,9 @@ class AppController extends Notifier<AppState> {
         channelName: record['channelName'] as String?,
         startsAt: DateTime.parse(record['startsAt'] as String),
         offsetMinutes: record['offsetMinutes'] as int,
+        guideTime: TvGuideTime.forCountry(
+          record['country'] as String? ?? state.country,
+        ),
       );
     } catch (_) {
       if (!state.demoMode) {

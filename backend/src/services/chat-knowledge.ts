@@ -7,6 +7,7 @@ import type {EpgService} from './epg/service.js';
 import {normalizeSearch} from './search-ranking.js';
 import {chatReference} from './chat-reference.js';
 import {historyForTask} from './chat-capability-plans.js';
+import {countryTimezones} from './country-context.js';
 
 export const isKnowledgeQuestion=(s:string)=>/\b(who (?:plays|played|is|was|directed|wrote)|what else|tell me (?:more|about)|what(?: is|['’]s) .+ about|where (?:was|is) .+ filmed|based on a true story|cancelled|canceled|another season|renewed|announced|confirmed|when is .+ (?:on|airing)|when will .+ air|what episode|how many (?:seasons|episodes))\b/i.test(s);
 const text=(content:string):ChatBlock[]=>[{type:'text',content}];
@@ -64,7 +65,8 @@ export class ChatKnowledge {
   if(/when is .+ (?:on|airing)|when will .+ air/i.test(message)&&entity.type!=='person'){
    const item=await this.catalog.getTitle(entity.type,Number(entity.id),profile.country);
    const airings=item?await this.epg.broadcastsForTitle(item,profile.country):[];
-   return text(airings.length?airings.slice(0,5).map(p=>`${p.title} — ${p.channel.name}, ${new Intl.DateTimeFormat('en-GB',{timeZone:profile.timezone,dateStyle:'medium',timeStyle:'short'}).format(p.startAt)}`).join('\n'):'No verified upcoming broadcast appears in your country’s available guide. That does not mean it won’t air.');
+   const clock=new Intl.DateTimeFormat('en-GB',{timeZone:countryTimezones[profile.country]??'UTC',day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZoneName:'short'});
+   return text(airings.length?airings.slice(0,5).map(p=>`${p.title} — ${p.channel.name}, ${clock.format(p.startAt)}`).join('\n'):'No verified upcoming broadcast appears in your country’s available guide. That does not mean it won’t air.');
   }
   const facts=entity.type==='series'&&season!==null&&episode!==null
     ?await this.catalog.episodeKnowledge?.(Number(entity.id),season,episode)

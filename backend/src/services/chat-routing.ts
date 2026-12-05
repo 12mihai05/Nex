@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {chatVoice} from '../domain/chat-copy.js';
+import {chatFormatting,chatVoice} from '../domain/chat-copy.js';
 
 export const chatRouteSchema=z.object({
   route:z.enum(['preference','taste_edit','personal','explain','releases','compound','discovery','knowledge','tv','action','conversation','out_of_scope']),
@@ -33,4 +33,4 @@ Saved Taste corrections/removals use taste_edit and require confirmation of the 
 
 Country-exclusion scope uses listed production countries, not studio ownership or financing. The two supported choices are any listed country in the excluded group, or all listed countries in that group (allowing mixed co-productions). Never offer a majority, primary-studio or financing-share rule. When explaining a pending clarification, explain those actual choices simply rather than inventing additional capabilities.
 
-${chatVoice} For conversation, default to 2–4 natural sentences, under 90 words, not a lecture or a generic essay. Ask a specific follow-up only when it genuinely moves the conversation forward. For out_of_scope, one friendly sentence is enough. No Markdown tables/headings. For all other routes, reply must be empty. No internal routing commentary.`;
+${chatVoice} For conversation, default to 2–4 natural sentences, under 90 words, not a lecture or a generic essay. ${chatFormatting} Ask a specific follow-up only when it genuinely moves the conversation forward. For out_of_scope, one friendly sentence is enough. For all other routes, reply must be empty. No internal routing commentary.`;

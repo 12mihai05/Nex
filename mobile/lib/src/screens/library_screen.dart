@@ -59,16 +59,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   final search = TextEditingController();
   final scroll = ScrollController();
   final items = <ContentItem>[];
-  final pending = <ContentItem>[];
+  final visitedCursors = <String>{};
   Timer? debounce;
   String? cursor;
   bool loading = false, hasMore = true, failed = false;
+  bool moreCheckScheduled = false;
   int generation = 0, unavailable = 0;
   int? total;
 
   @override
   void initState() {
     super.initState();
+    scroll.addListener(scheduleMoreCheck);
     ref.listenManual(appControllerProvider.select(scope), (_, _) {
       reset();
     });
@@ -123,7 +125,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     setState(() {
       update?.call();
       items.clear();
-      pending.clear();
+      visitedCursors.clear();
       cursor = null;
       total = null;
       unavailable = 0;
@@ -142,6 +144,25 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     }
   }
 
+  void scheduleMoreCheck() {
+    if (moreCheckScheduled || loading || failed || !hasMore) return;
+    moreCheckScheduled = true;
+    // Measure the laid-out results even when a batch was empty and the
+    // scroll position did not change.
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      moreCheckScheduled = false;
+      if (!mounted || loading || failed || !hasMore || !scroll.hasClients) {
+        return;
+      }
+      final position = scroll.position;
+      if (position.hasContentDimensions && position.extentAfter < 400) {
+        loadPage();
+      }
+    });
+    binding.ensureVisualUpdate();
+  }
+
   Future<void> loadPage() async {
     if (loading || !hasMore || ref.read(appControllerProvider).demoMode) return;
     final ticket = generation;
@@ -150,58 +171,51 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       failed = false;
     });
     try {
-      // Fill a page across bounded server scans. Publish it only once it
-      // contains a full page of matches or the server reaches the end.
-      for (
-        var attempts = 0;
-        attempts < 3 && hasMore && pending.length < pageSize;
-        attempts++
-      ) {
-        final response = await ref
-            .read(nexApiClientProvider)
-            .object(
-              Uri(
-                path: '/api/me/library',
-                queryParameters: {
-                  'shelf': widget.watched ? 'seen' : 'watchlist',
-                  'type': type,
-                  if (query.trim().isNotEmpty) 'q': query.trim(),
-                  'genre': ?genre,
-                  if (minimum != null) 'min': '$minimum',
-                  if (maximum != null) 'max': '$maximum',
-                  if (providers != null) 'providers': providers!.join(','),
-                  'cursor': ?cursor,
-                  'limit': '${pageSize - pending.length}',
-                },
-              ).toString(),
-            );
-        if (!mounted || ticket != generation) return;
-        final next = response['nextCursor'] as String?;
-        final more = response['hasMore'] == true;
-        if (more && (next == null || next == cursor)) {
-          throw const FormatException('Library page did not advance');
-        }
-        final page = (response['items'] as List)
-            .map(
-              (row) =>
-                  ContentItem.fromJson((row as Map).cast<String, dynamic>()),
-            )
-            .toList();
-        pending.addAll(page);
-        total ??= response['total'] as int?;
-        unavailable += response['unavailable'] as int? ?? 0;
-        cursor = next;
-        hasMore = more;
-      }
+      final response = await ref
+          .read(nexApiClientProvider)
+          .object(
+            Uri(
+              path: '/api/me/library',
+              queryParameters: {
+                'shelf': widget.watched ? 'seen' : 'watchlist',
+                'type': type,
+                if (query.trim().isNotEmpty) 'q': query.trim(),
+                'genre': ?genre,
+                if (minimum != null) 'min': '$minimum',
+                if (maximum != null) 'max': '$maximum',
+                if (providers != null) 'providers': providers!.join(','),
+                'cursor': ?cursor,
+                'limit': '$pageSize',
+              },
+            ).toString(),
+          );
       if (!mounted || ticket != generation) return;
-      if (pending.length >= pageSize || !hasMore) {
-        items.addAll(pending);
-        pending.clear();
+      final next = response['nextCursor'] as String?;
+      final more = response['hasMore'] == true;
+      if (more &&
+          (next == null || next.isEmpty || visitedCursors.contains(next))) {
+        throw const FormatException('Library page did not advance');
       }
+      final page = (response['items'] as List)
+          .map(
+            (row) => ContentItem.fromJson((row as Map).cast<String, dynamic>()),
+          )
+          .toList();
+      final shelfTotal = response['total'] as int?;
+      final unavailableTitles = response['unavailable'] as int? ?? 0;
+      items.addAll(page);
+      total ??= shelfTotal;
+      unavailable += unavailableTitles;
+      cursor = next;
+      if (more) visitedCursors.add(next!);
+      hasMore = more;
     } catch (_) {
       if (mounted && ticket == generation) failed = true;
     } finally {
-      if (mounted && ticket == generation) setState(() => loading = false);
+      if (mounted && ticket == generation) {
+        setState(() => loading = false);
+        scheduleMoreCheck();
+      }
     }
   }
 
@@ -279,14 +293,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       appBar: AppBar(
         title: Text(widget.watched ? 'Seen library' : 'Want to see'),
       ),
-      body: NotificationListener<ScrollNotification>(
-        onNotification: (n) {
-          if (n.depth == 0 &&
-              n.metrics.extentAfter < 400 &&
-              canContinue &&
-              !loading) {
-            loadPage();
-          }
+      body: NotificationListener<ScrollMetricsNotification>(
+        onNotification: (notification) {
+          if (notification.depth == 0) scheduleMoreCheck();
           return false;
         },
         child: CustomScrollView(
@@ -417,22 +426,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 ),
               ),
             ),
-            if (loading)
+            if (loading && matches.isEmpty)
               const SliverToBoxAdapter(
                 child: SizedBox(height: 380, child: PosterSkeletons()),
               ),
-            if (canContinue && !loading)
-              SliverToBoxAdapter(
+            if (loading && matches.isNotEmpty)
+              const SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.all(16),
+                  padding: EdgeInsets.all(16),
                   child: Center(
-                    child: TextButton(
-                      onPressed: loadPage,
-                      child: Text(
-                        pending.isEmpty && matches.isNotEmpty
-                            ? 'Load more titles'
-                            : 'Continue checking saved titles',
-                      ),
+                    child: CircularProgressIndicator(
+                      semanticsLabel: 'Loading more titles',
                     ),
                   ),
                 ),

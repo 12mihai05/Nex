@@ -64,6 +64,7 @@ class ContentCard extends ConsumerWidget {
       button: true,
       label: [
         item.title,
+        ?item.matchedTitle,
         item.metadata,
         availabilityLabel,
       ].where((label) => label.isNotEmpty).join('. '),
@@ -136,6 +137,13 @@ class ContentCard extends ConsumerWidget {
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.labelLarge,
               ),
+              if (item.matchedTitle case final alias?)
+                Text(
+                  'Also called $alias',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
               if (metadataParts.isNotEmpty) ...[
                 const SizedBox(height: 3),
                 if (wraps)
